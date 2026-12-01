@@ -101,32 +101,30 @@
     }
     var idx = parseInt(match[1], 10);
     var initialEl = group.querySelector('input[name$="-INITIAL_FORMS"]');
-    var maxEl = group.querySelector('input[name$="-MAX_NUM_FORMS"]');
     var initialCount = initialEl ? parseInt(initialEl.value, 10) || 0 : 0;
-    var maxNum = maxEl ? parseInt(maxEl.value, 10) : NaN;
-    // Single-slot inlines (Terrain Mère, Permis): always validate row 0
-    if (maxNum === 1 && idx === 0) {
-      return false;
-    }
+    // Existing saved inline rows keep normal validation; blank extras (incl. Terrain / Permis) are optional.
     if (idx < initialCount) {
-      return false;
+      return isInlineRowBlank(row);
     }
     return isInlineRowBlank(row);
   }
 
   function isOptionalMediaInlineField(el) {
-    // Documents / images / intervenants are never required to create/save.
+    // All project tabs are optional — only Général titre + statut are required.
     var name = el.name || "";
     if (
       name.indexOf("documents-") === 0 ||
       name.indexOf("images-") === 0 ||
-      name.indexOf("Project_intervenants-") === 0
+      name.indexOf("Project_intervenants-") === 0 ||
+      name.indexOf("terrain_mere-") === 0 ||
+      name.indexOf("autorisation-") === 0 ||
+      name.indexOf("structure_financement-") === 0
     ) {
       return true;
     }
     if (
       el.closest(
-        "#documents-group, #images-group, #Project_intervenants-group, [id*='intervenants-group']"
+        "#documents-group, #images-group, #Project_intervenants-group, [id*='intervenants-group'], #terrain_mere-group, #autorisation-group, #structure_financement-group, [data-inline-type]"
       )
     ) {
       return true;

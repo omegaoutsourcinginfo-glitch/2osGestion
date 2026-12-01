@@ -3,6 +3,7 @@ from django.contrib import admin, messages
 from django.contrib.auth.admin import UserAdmin as DjangoUserAdmin
 from django.contrib.auth.forms import AuthenticationForm
 from django.contrib.auth.models import Group
+from django.db import IntegrityError, transaction
 from django.http import HttpResponseRedirect, JsonResponse
 from django.shortcuts import get_object_or_404, render
 from django.urls import path, reverse
@@ -10,9 +11,13 @@ from unfold.admin import ModelAdmin
 from unfold.forms import AdminPasswordChangeForm
 from unfold.widgets import UnfoldAdminImageSmallFieldWidget
 
+from accounts.models import ActivityLog
+from projects.models import Project
 from users.models import User
 from users.services import (
     apply_role_access,
+    notify_user_created,
+    notify_user_updated,
     reset_and_email_password,
     send_account_credentials_email,
 )
@@ -33,10 +38,24 @@ class EmailAdminAuthenticationForm(AuthenticationForm):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields["username"].label = "Adresse e-mail"
+        field_class = (
+            "login-input h-11 w-full rounded-xl border border-slate-300 "
+            "bg-slate-50 px-3.5 text-sm text-slate-900 outline-none "
+            "placeholder:text-slate-400 focus:border-primary-500 "
+            "focus:bg-white focus:ring-2 focus:ring-primary-600/20"
+        )
         self.fields["username"].widget.attrs.update(
             {
                 "autocomplete": "username",
                 "placeholder": "email@exemple.com",
+                "class": field_class,
+            }
+        )
+        self.fields["password"].widget.attrs.update(
+            {
+                "autocomplete": "current-password",
+                "placeholder": "••••••••",
+                "class": field_class,
             }
         )
 
@@ -178,6 +197,19 @@ class UserChangeForm(forms.ModelForm):
                 choices=User.UserKind.choices,
             )
 
+    def clean_email(self):
+        email = self.cleaned_data.get("email")
+        if not email:
+            return email
+        qs = User.objects.filter(email__iexact=email)
+        if self.instance.pk:
+            qs = qs.exclude(pk=self.instance.pk)
+        if qs.exists():
+            raise forms.ValidationError(
+                "Un utilisateur est déjà enregistré avec cette adresse e-mail."
+            )
+        return email
+
     def clean_phone(self):
         phone = (self.cleaned_data.get("phone") or "").strip()
         if not phone:
@@ -186,7 +218,7 @@ class UserChangeForm(forms.ModelForm):
         if self.instance.pk:
             qs = qs.exclude(pk=self.instance.pk)
         if qs.exists():
-            raise forms.ValidationError("Phone number already exists")
+            raise forms.ValidationError("Ce numéro de téléphone existe déjà.")
         return phone
 
     def clean_kind(self):
@@ -405,7 +437,10 @@ class UserAdmin(DjangoUserAdmin, ModelAdmin):
             return HttpResponseRedirect(changelist)
 
         try:
-            reset_and_email_password(obj)
+            reset_and_email_password(
+                obj,
+                login_url=request.build_absolute_uri("/admin/login/"),
+            )
         except Exception as e:
             msg = f"Impossible d'envoyer le mot de passe à {obj.email} : {e}"
             if wants_json:
@@ -483,12 +518,63 @@ class UserAdmin(DjangoUserAdmin, ModelAdmin):
                 reverse("admin:index")
             )
 
+        created_projects = list(
+            Project.objects.filter(created_by=obj)
+            .only("id", "code", "titre", "statut_actuel", "created_at", "is_archived")
+            .order_by("-created_at")[:30]
+        )
+        edited_projects = list(
+            Project.objects.filter(updated_by=obj)
+            .only(
+                "id",
+                "code",
+                "titre",
+                "statut_actuel",
+                "updated_at",
+                "created_by_id",
+                "is_archived",
+            )
+            .order_by("-updated_at")[:30]
+        )
+
+        activity_rows = []
+        for entry in (
+            ActivityLog.objects.filter(actor=obj)
+            .order_by("-created_at")[:80]
+        ):
+            kind = entry.action
+            if kind in {
+                ActivityLog.Action.CREATE,
+                ActivityLog.Action.UPLOAD,
+            }:
+                action_kind = "add"
+            elif kind in {
+                ActivityLog.Action.DELETE,
+                ActivityLog.Action.REMOVE_FILE,
+            }:
+                action_kind = "delete"
+            else:
+                action_kind = "change"
+            activity_rows.append(
+                {
+                    "when": entry.created_at,
+                    "action_label": entry.get_action_display(),
+                    "action_kind": action_kind,
+                    "model_label": entry.project_code or entry.model_name,
+                    "object_repr": entry.summary,
+                    "details": entry.details or entry.object_repr or "—",
+                }
+            )
+
         context = {
             **self.admin_site.each_context(request),
             "title": f"Détail — {obj}",
             "opts": opts,
             "original": obj,
             "presence": getattr(obj, "presence", None),
+            "created_projects": created_projects,
+            "edited_projects": edited_projects,
+            "activity_rows": activity_rows,
             "has_view_permission": self.has_view_permission(request, obj),
             "has_change_permission": self.has_change_permission(request, obj),
             "has_delete_permission": self.has_delete_permission(request, obj),
@@ -579,36 +665,82 @@ class UserAdmin(DjangoUserAdmin, ModelAdmin):
             form.request = request
             self._prepare_add_dialog_form(form)
             if form.is_valid():
-                obj = form.save(commit=False)
-                self.save_model(request, obj, form, change=False)
-                form.save_m2m()
-                self.save_related(request, form, [], change=False)
-
-                password = getattr(request, "_new_user_password", None) or getattr(
-                    form, "_generated_password", None
-                )
-                message = f"Utilisateur créé ({obj.email})."
-                if password:
-                    try:
-                        send_account_credentials_email(obj, password)
-                        message = f"Utilisateur créé — e-mail envoyé à {obj.email}."
-                    except Exception as e:
+                try:
+                    with transaction.atomic():
+                        obj = form.save(commit=False)
+                        self.save_model(request, obj, form, change=False)
+                        form.save_m2m()
+                        self.save_related(request, form, [], change=False)
+                except IntegrityError as exc:
+                    err = str(exc).lower()
+                    if "phone" in err:
+                        form.add_error(
+                            "phone", "Ce numéro de téléphone existe déjà."
+                        )
+                    elif "email" in err:
+                        form.add_error(
+                            "email",
+                            "Un utilisateur est déjà enregistré avec cette adresse e-mail.",
+                        )
+                    else:
+                        form.add_error(
+                            None,
+                            "Impossible de créer l'utilisateur (donnée déjà utilisée).",
+                        )
+                else:
+                    password = getattr(request, "_new_user_password", None) or getattr(
+                        form, "_generated_password", None
+                    ) or getattr(obj, "_generated_password", None)
+                    message = f"Utilisateur créé ({obj.email})."
+                    if password:
+                        try:
+                            send_account_credentials_email(
+                                obj,
+                                password,
+                                login_url=request.build_absolute_uri("/admin/login/"),
+                            )
+                            message = (
+                                f"Utilisateur créé — identifiants envoyés à {obj.email}."
+                            )
+                        except Exception as e:
+                            print(f"Error sending credentials email to {obj.email}: {e}")
+                            message = (
+                                f"Utilisateur créé ({obj.email}), "
+                                f"mais l'e-mail n'a pas pu être envoyé : {e}"
+                            )
+                    else:
                         message = (
                             f"Utilisateur créé ({obj.email}), "
-                            f"mais l'e-mail n'a pas pu être envoyé : {e}"
+                            "mais aucun mot de passe à envoyer."
                         )
+                    try:
+                        notify_user_created(obj, actor=request.user)
+                    except Exception:
+                        pass
 
-                if self._wants_json(request):
+                    # AJAX dialog → JSON. Plain browser POST → back to list (no raw JSON page).
+                    if self._wants_json(request):
+                        return JsonResponse(
+                            {
+                                "ok": True,
+                                "message": message,
+                                "id": str(obj.pk),
+                            }
+                        )
+                    self.message_user(request, message, messages.SUCCESS)
+                    return HttpResponseRedirect(changelist)
+
+            # Validation / unique errors → form HTML (or JSON message for AJAX)
+            if self._wants_json(request) and form.errors:
+                # Prefer field message for toast; keep HTML path when Accept is HTML.
+                accept = request.headers.get("Accept") or ""
+                if "application/json" in accept and "text/html" not in accept:
+                    first = next(iter(form.errors.values()))[0]
                     return JsonResponse(
-                        {
-                            "ok": True,
-                            "message": message,
-                            "id": str(obj.pk),
-                        }
+                        {"ok": False, "message": str(first)},
+                        status=400,
                     )
-                return HttpResponseRedirect(changelist)
 
-            # Validation errors → re-render form HTML for the dialog body
             return render(
                 request,
                 "admin/users/user/add_dialog.html",
@@ -652,10 +784,134 @@ class UserAdmin(DjangoUserAdmin, ModelAdmin):
 
         return super().add_view(request, form_url, extra_context)
 
+    def edit_dialog_view(self, request, object_id):
+        """GET: edit form HTML partial. POST: update user → JSON (or form HTML on error)."""
+        opts = self.model._meta
+        changelist = reverse(f"admin:{opts.app_label}_{opts.model_name}_changelist")
+        obj = get_object_or_404(self.model, pk=object_id)
+        form_action = reverse(
+            f"admin:{opts.app_label}_{opts.model_name}_change",
+            args=[obj.pk],
+        )
+        denied = self._redirect_non_superuser(request)
+        if denied is not None:
+            if self._wants_json(request) and request.method == "POST":
+                return JsonResponse(
+                    {"ok": False, "message": "Permission refusée."},
+                    status=403,
+                )
+            return denied
+
+        if not self.has_change_permission(request, obj):
+            if self._wants_json(request):
+                return JsonResponse(
+                    {"ok": False, "message": "Permission refusée."},
+                    status=403,
+                )
+            return HttpResponseRedirect(changelist)
+
+        Form = self.form
+
+        if request.method == "POST":
+            form = Form(request.POST, request.FILES, instance=obj)
+            form.request = request
+            self._prepare_add_dialog_form(form)
+            if form.is_valid():
+                changed = list(form.changed_data)
+                try:
+                    with transaction.atomic():
+                        obj = form.save(commit=False)
+                        self.save_model(request, obj, form, change=True)
+                        form.save_m2m()
+                        self.save_related(request, form, [], change=True)
+                except IntegrityError as exc:
+                    err = str(exc).lower()
+                    if "phone" in err:
+                        form.add_error(
+                            "phone", "Ce numéro de téléphone existe déjà."
+                        )
+                    elif "email" in err:
+                        form.add_error(
+                            "email",
+                            "Un utilisateur est déjà enregistré avec cette adresse e-mail.",
+                        )
+                    else:
+                        form.add_error(
+                            None,
+                            "Impossible de modifier l'utilisateur (donnée déjà utilisée).",
+                        )
+                else:
+                    message = f"Utilisateur mis à jour ({obj.email})."
+                    try:
+                        notify_user_updated(
+                            obj, actor=request.user, changed_fields=changed
+                        )
+                    except Exception:
+                        pass
+
+                    if self._wants_json(request):
+                        return JsonResponse(
+                            {
+                                "ok": True,
+                                "message": message,
+                                "id": str(obj.pk),
+                            }
+                        )
+                    self.message_user(request, message, messages.SUCCESS)
+                    return HttpResponseRedirect(changelist)
+
+            if self._wants_json(request) and form.errors:
+                accept = request.headers.get("Accept") or ""
+                if "application/json" in accept and "text/html" not in accept:
+                    first = next(iter(form.errors.values()))[0]
+                    return JsonResponse(
+                        {"ok": False, "message": str(first)},
+                        status=400,
+                    )
+
+            return render(
+                request,
+                "admin/users/user/edit_dialog.html",
+                {
+                    "form": form,
+                    "form_action": form_action,
+                    "opts": opts,
+                    "original": obj,
+                },
+                status=400,
+            )
+
+        form = Form(instance=obj)
+        form.request = request
+        self._prepare_add_dialog_form(form)
+        return render(
+            request,
+            "admin/users/user/edit_dialog.html",
+            {
+                "form": form,
+                "form_action": form_action,
+                "opts": opts,
+                "original": obj,
+            },
+        )
+
     def change_view(self, request, object_id, form_url="", extra_context=None):
         denied = self._redirect_non_superuser(request)
         if denied is not None:
             return denied
+
+        # Dialog / AJAX path — same UX as create modal
+        if self._wants_add_dialog(request) or (
+            request.method == "POST" and self._wants_json(request)
+        ):
+            return self.edit_dialog_view(request, object_id)
+
+        # Direct visit to /change/ → open dialog on the changelist instead
+        if request.method == "GET":
+            opts = self.model._meta
+            url = reverse(f"admin:{opts.app_label}_{opts.model_name}_changelist")
+            return HttpResponseRedirect(f"{url}?open_edit={object_id}")
+
         return super().change_view(request, object_id, form_url, extra_context)
 
     def save_model(self, request, obj, form, change):
@@ -665,6 +921,16 @@ class UserAdmin(DjangoUserAdmin, ModelAdmin):
         # Groups need pk — sync again after save.
         apply_role_access(obj)
         if change:
+            # Full change-form path (non-dialog): notify admin of the update.
+            if not self._wants_add_dialog(request):
+                try:
+                    notify_user_updated(
+                        obj,
+                        actor=request.user,
+                        changed_fields=list(getattr(form, "changed_data", []) or []),
+                    )
+                except Exception:
+                    pass
             return
         # Stash plaintext password for response_add (serializer.create email step).
         request._new_user_password = (
@@ -677,14 +943,18 @@ class UserAdmin(DjangoUserAdmin, ModelAdmin):
         password = getattr(request, "_new_user_password", None)
         if password:
             try:
-                send_account_credentials_email(obj, password)
+                send_account_credentials_email(
+                    obj,
+                    password,
+                    login_url=request.build_absolute_uri("/admin/login/"),
+                )
                 self.message_user(
                     request,
-                    f"Utilisateur créé — e-mail envoyé à {obj.email}.",
+                    f"Utilisateur créé — identifiants envoyés à {obj.email}.",
                     messages.SUCCESS,
                 )
             except Exception as e:
-                print(f"Error sending email: {e}")
+                print(f"Error sending credentials email to {obj.email}: {e}")
                 self.message_user(
                     request,
                     f"Utilisateur créé ({obj.email}), mais l'e-mail n'a pas pu être envoyé : {e}",
@@ -696,6 +966,10 @@ class UserAdmin(DjangoUserAdmin, ModelAdmin):
                 f"Utilisateur créé ({obj.email}), mais aucun mot de passe à envoyer.",
                 messages.WARNING,
             )
+        try:
+            notify_user_created(obj, actor=request.user)
+        except Exception:
+            pass
         opts = self.model._meta
         if "_addanother" in request.POST:
             return HttpResponseRedirect(request.path)

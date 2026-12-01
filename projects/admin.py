@@ -32,6 +32,40 @@ from .models import (
 )
 
 
+class AdminNotifyOnSaveMixin:
+    """E-mail the admin (EMAIL_HOST_USER) after create/update in admin."""
+
+    notify_label = None  # optional override of model verbose_name
+
+    def _send_admin_notify(self, request, obj, *, created: bool) -> None:
+        try:
+            from .services import notify_admin_record_saved
+
+            notify_admin_record_saved(
+                obj,
+                getattr(request, "user", None),
+                created=created,
+                label=self.notify_label
+                or str(self.model._meta.verbose_name),
+            )
+        except Exception:  # noqa: BLE001
+            import logging
+
+            logging.getLogger(__name__).exception(
+                "Admin notify e-mail failed for %s pk=%s",
+                self.model._meta.label,
+                getattr(obj, "pk", None),
+            )
+
+    def response_add(self, request, obj, post_url_continue=None):
+        self._send_admin_notify(request, obj, created=True)
+        return super().response_add(request, obj, post_url_continue)
+
+    def response_change(self, request, obj):
+        self._send_admin_notify(request, obj, created=False)
+        return super().response_change(request, obj)
+
+
 class EditUpdateActionsMixin:
     """Adds Modifier in the row three-dot menu."""
 
@@ -166,7 +200,16 @@ class RebindInlinesToSavedParentMixin:
         super().save_related(request, form, formsets, change)
 
 
-class TerrainMereAdminForm(forms.ModelForm):
+class OptionalInlineFieldsMixin:
+    """Project tabs: no field is required (empty tab is OK)."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        for field in self.fields.values():
+            field.required = False
+
+
+class TerrainMereAdminForm(OptionalInlineFieldsMixin, forms.ModelForm):
     """Ignore model default on superficie_unite for empty extra inlines."""
 
     class Meta:
@@ -192,7 +235,7 @@ class TerrainMereInline(StackedInline):
     tab = True
 
 
-class AutorisationAdminForm(forms.ModelForm):
+class AutorisationAdminForm(OptionalInlineFieldsMixin, forms.ModelForm):
     class Meta:
         model = Autorisation
         fields = (
@@ -214,11 +257,25 @@ class AutorisationAdminForm(forms.ModelForm):
         field = self.fields.get("date_delivrance")
         if field is not None:
             field.input_formats = ["%Y-%m-%d", "%d/%m/%Y", "%d-%m-%Y"]
-        if "precision_autre" in self.fields:
-            self.fields["precision_autre"].required = False
+
+    def has_changed(self):
+        if not super().has_changed():
+            return False
+        if self.instance.pk:
+            return True
+        # Empty Permis tab must not create a blank Autorisation row.
+        meaningful = (
+            "type_permis",
+            "precision_autre",
+            "numero_autorisation",
+            "date_delivrance",
+        )
+        return any(name in self.changed_data for name in meaningful)
 
     def clean(self):
         cleaned = super().clean()
+        if not self.has_changed() and not self.instance.pk:
+            return cleaned
         if cleaned.get("type_permis") == "AUTRE" and not (
             cleaned.get("precision_autre") or ""
         ).strip():
@@ -246,7 +303,7 @@ class AutorisationInline(StackedInline):
     tab = True
 
 
-class ProjectIntervenantThroughForm(forms.ModelForm):
+class ProjectIntervenantThroughForm(OptionalInlineFieldsMixin, forms.ModelForm):
     """Intervenants are optional on the project form (empty extra row is OK)."""
 
     class Meta:
@@ -256,7 +313,6 @@ class ProjectIntervenantThroughForm(forms.ModelForm):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         if "intervenant" in self.fields:
-            self.fields["intervenant"].required = False
             self.fields["intervenant"].widget.attrs["data-placeholder"] = (
                 "Rechercher un intervenant…"
             )
@@ -298,16 +354,10 @@ class IntervenantInline(TabularInline):
         return formfield
 
 
-class ProjectDocumentAdminForm(forms.ModelForm):
+class ProjectDocumentAdminForm(OptionalInlineFieldsMixin, forms.ModelForm):
     class Meta:
         model = ProjectDocument
         fields = ("kind", "fichier")
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        # Documents are optional on the project form.
-        self.fields["kind"].required = False
-        self.fields["fichier"].required = False
 
     def has_changed(self):
         # Extra row with only the default "kind" select must not count as filled
@@ -339,16 +389,10 @@ class ProjectDocumentInline(TabularInline):
     verbose_name_plural = "Documents techniques"
 
 
-class ProjectImageAdminForm(forms.ModelForm):
+class ProjectImageAdminForm(OptionalInlineFieldsMixin, forms.ModelForm):
     class Meta:
         model = ProjectImage
         fields = ("image", "legende")
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        # Images are optional on the project form.
-        self.fields["image"].required = False
-        self.fields["legende"].required = False
 
     def has_changed(self):
         if self.instance.pk:
@@ -370,7 +414,7 @@ class ProjectImageInline(TabularInline):
     verbose_name_plural = "Images"
 
 
-class StructureFinancementCpcForm(forms.ModelForm):
+class StructureFinancementCpcForm(OptionalInlineFieldsMixin, forms.ModelForm):
     """
     Project-form CPC upload.
 
@@ -381,11 +425,6 @@ class StructureFinancementCpcForm(forms.ModelForm):
     class Meta:
         model = StructureFinancement
         fields = ("cpc_excel",)
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        if "cpc_excel" in self.fields:
-            self.fields["cpc_excel"].required = False
 
     def has_changed(self):
         # Do not create a blank StructureFinancement when the CPC tab is empty.
@@ -547,7 +586,7 @@ class ProjectAdmin(SimpleSaveMixin, ModelAdmin):
     # No bulk checkboxes on the changelist.
     actions = None
     change_list_template = "admin/projects/project/change_list.html"
-    change_form_outer_before_template = "admin/projects/project/change_form_hero.html"
+    change_form_show_cancel_button = True
     list_display = (
         "code_link",
         "titre_link",
@@ -556,7 +595,7 @@ class ProjectAdmin(SimpleSaveMixin, ModelAdmin):
         "updated_by_display",
     )
     list_display_links = None
-    list_per_page = 12
+    list_per_page = 10
     show_full_result_count = False
     list_select_related = ("created_by", "updated_by")
     search_fields = ("code", "titre", "prefecture", "commune")
@@ -633,7 +672,24 @@ class ProjectAdmin(SimpleSaveMixin, ModelAdmin):
             obj.created_by = user
         if user is not None:
             obj.updated_by = user
+        changed_fields = list(getattr(form, "changed_data", []) or [])
         super().save_model(request, obj, form, change)
+        # Notify staff by e-mail (create / edit) — never block the save.
+        try:
+            from .services import notify_project_saved
+
+            notify_project_saved(
+                obj,
+                user,
+                created=not change,
+                changed_fields=changed_fields,
+            )
+        except Exception:  # noqa: BLE001
+            import logging
+
+            logging.getLogger(__name__).exception(
+                "Project notify e-mail failed for %s", getattr(obj, "code", obj.pk)
+            )
 
     @admin.display(description="Créé par", ordering="created_by")
     def created_by_display(self, obj):
@@ -804,7 +860,7 @@ class IntervenantAdminForm(forms.ModelForm):
 
 
 @admin.register(Intervenant)
-class IntervenantAdmin(EditUpdateActionsMixin, ModelAdmin):
+class IntervenantAdmin(AdminNotifyOnSaveMixin, EditUpdateActionsMixin, ModelAdmin):
     form = IntervenantAdminForm
     list_display = ("nom_ou_cabinet", "type_intervenant", "precision_autre", "contact")
     search_fields = ("nom_ou_cabinet", "contact", "precision_autre")
@@ -888,6 +944,7 @@ class StructureFinancementAdminForm(forms.ModelForm):
 
 @admin.register(StructureFinancement)
 class StructureFinancementAdmin(
+    AdminNotifyOnSaveMixin,
     ProjectFicheListLinkMixin,
     RebindInlinesToSavedParentMixin,
     ProjectArchiveRowMixin,
@@ -895,6 +952,7 @@ class StructureFinancementAdmin(
     ModelAdmin,
 ):
     form = StructureFinancementAdminForm
+    notify_label = "Planning financier"
     fiche_tab = "financement"
     # No bulk checkboxes on the changelist.
     actions = None
@@ -1053,6 +1111,7 @@ class PlanningExecutionAdminForm(forms.ModelForm):
 
 @admin.register(PlanningExecution)
 class PlanningExecutionAdmin(
+    AdminNotifyOnSaveMixin,
     ProjectFicheListLinkMixin,
     RebindInlinesToSavedParentMixin,
     ProjectArchiveRowMixin,
@@ -1060,6 +1119,7 @@ class PlanningExecutionAdmin(
     ModelAdmin,
 ):
     form = PlanningExecutionAdminForm
+    notify_label = "Planning d'exécution"
     fiche_tab = "planning"
     actions = None
     autocomplete_fields = ("project",)
@@ -1186,6 +1246,7 @@ class AnnexeDossierAdminForm(forms.ModelForm):
 
 @admin.register(AnnexeDossier)
 class AnnexeDossierAdmin(
+    AdminNotifyOnSaveMixin,
     ProjectFicheListLinkMixin,
     RebindInlinesToSavedParentMixin,
     ProjectArchiveRowMixin,
@@ -1193,6 +1254,7 @@ class AnnexeDossierAdmin(
     ModelAdmin,
 ):
     form = AnnexeDossierAdminForm
+    notify_label = "Annexes"
     fiche_tab = "annexes"
     actions = None
     autocomplete_fields = ("project",)
@@ -1355,6 +1417,7 @@ def _dossier_file_inline(document_model, plural_label):
 
 
 class ProjectLinkedDossierAdmin(
+    AdminNotifyOnSaveMixin,
     ProjectFicheListLinkMixin,
     RebindInlinesToSavedParentMixin,
     ProjectArchiveRowMixin,
@@ -1456,6 +1519,7 @@ class ProjectLinkedDossierAdmin(
 @admin.register(PlanningApprovisionnement)
 class PlanningApprovisionnementAdmin(ProjectLinkedDossierAdmin):
     form = _project_one_to_one_form(PlanningApprovisionnement)
+    notify_label = "Planning d'approvisionnement"
     inlines = (
         _dossier_file_inline(ApprovisionnementDocument, "Fichiers approvisionnement"),
     )
@@ -1467,6 +1531,7 @@ class PlanningApprovisionnementAdmin(ProjectLinkedDossierAdmin):
 @admin.register(PlanningMateriel)
 class PlanningMaterielAdmin(ProjectLinkedDossierAdmin):
     form = _project_one_to_one_form(PlanningMateriel)
+    notify_label = "Planning matériel"
     inlines = (
         _dossier_file_inline(MaterielDocument, "Fichiers planning matériel"),
     )
@@ -1478,12 +1543,14 @@ class PlanningMaterielAdmin(ProjectLinkedDossierAdmin):
 @admin.register(MateriauxDossier)
 class MateriauxDossierAdmin(ProjectLinkedDossierAdmin):
     form = _project_one_to_one_form(MateriauxDossier)
+    notify_label = "Matériaux"
     inlines = (_dossier_file_inline(MateriauxDocument, "Fichiers matériaux"),)
     dossier_description = "Choisissez le projet, puis ajoutez les fichiers matériaux."
 
 
 @admin.register(InventaireDossier)
 class InventaireDossierAdmin(ProjectLinkedDossierAdmin):
+    notify_label = "Inventaire"
     form = _project_one_to_one_form(InventaireDossier)
     inlines = (_dossier_file_inline(InventaireDocument, "Fichiers inventaire"),)
     dossier_description = "Choisissez le projet, puis ajoutez les fichiers d'inventaire."

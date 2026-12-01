@@ -7,6 +7,7 @@
     class="m-0"
     novalidate
     data-no-spa
+    onsubmit="return false;"
 >
     {% csrf_token %}
     <input type="hidden" name="_dialog" value="1">
@@ -78,7 +79,7 @@
             Annuler
         </button>
         <button
-            type="submit"
+            type="button"
             id="user-add-dialog-submit"
             class="inline-flex h-9 min-w-[8.5rem] items-center justify-center gap-1 rounded-xl border-0 bg-primary-600 px-4 text-sm font-bold text-white hover:bg-primary-700 focus:outline-none focus:ring-2 focus:ring-primary-600/30"
         >

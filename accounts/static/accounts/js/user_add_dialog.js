@@ -134,6 +134,34 @@
     if (!body) return;
     body.innerHTML = html;
     styleInputs(body);
+    var form = qs("#user-add-dialog-form", body);
+    if (form) {
+      form.setAttribute("data-no-spa", "1");
+      form.setAttribute("onsubmit", "return false;");
+      // Never native-submit: Enregistrer is type=button → fetch only.
+      form.addEventListener(
+        "submit",
+        function (ev) {
+          ev.preventDefault();
+          ev.stopPropagation();
+          saveUser(form);
+        },
+        true
+      );
+      var btn = qs("#user-add-dialog-submit", form);
+      if (btn) {
+        btn.setAttribute("type", "button");
+        btn.addEventListener(
+          "click",
+          function (ev) {
+            ev.preventDefault();
+            ev.stopPropagation();
+            saveUser(form);
+          },
+          true
+        );
+      }
+    }
     var first = qs("#user-add-dialog-form input:not([type=hidden])", body);
     if (first) {
       setTimeout(function () {
@@ -191,30 +219,115 @@
       });
   }
 
-  function refreshChangelist() {
-    var url = "/admin/users/user/";
-    if (window.htmx && typeof window.htmx.ajax === "function") {
-      window.htmx.ajax("GET", url, { target: "#main", swap: "innerHTML" });
+  function setSaveLoading(btn, on) {
+    if (!btn) return;
+    if (on) {
+      btn.disabled = true;
+      btn.dataset.uadLabel = btn.innerHTML;
+      btn.innerHTML =
+        '<span class="material-symbols-outlined animate-spin text-[1.15rem]" aria-hidden="true">progress_activity</span>' +
+        '<span>Enregistrement…</span>';
       return;
     }
-    window.location.href = url;
+    btn.disabled = false;
+    if (btn.dataset.uadLabel) {
+      btn.innerHTML = btn.dataset.uadLabel;
+      delete btn.dataset.uadLabel;
+    }
   }
 
-  function onSubmit(ev) {
-    var form = ev.target;
+  function setListLoading(on) {
+    var wrap = qs("[data-uc-wrap]") || qs("#result_list");
+    if (!wrap) return;
+    var overlay = qs("#uad-list-loader");
+    if (on) {
+      wrap.classList.add("relative");
+      if (!overlay) {
+        overlay = document.createElement("div");
+        overlay.id = "uad-list-loader";
+        overlay.className =
+          "absolute inset-0 z-20 flex items-center justify-center rounded-2xl bg-white/70 dark:bg-base-900/70";
+        overlay.innerHTML =
+          '<div class="inline-flex items-center gap-2 rounded-xl bg-white px-4 py-2.5 text-sm font-semibold text-primary-700 shadow-md dark:bg-base-800 dark:text-primary-300">' +
+          '<span class="material-symbols-outlined animate-spin text-[1.25rem]" aria-hidden="true">progress_activity</span>' +
+          "Mise à jour…" +
+          "</div>";
+        wrap.appendChild(overlay);
+      }
+      return;
+    }
+    if (overlay) overlay.remove();
+  }
+
+  function refreshChangelist() {
+    var url = "/admin/users/user/";
+    setListLoading(true);
+
+    // Force reload even when already on this path (TwoosSpa.go would no-op).
+    if (window.TwoosSpa && typeof window.TwoosSpa.navigateAdmin === "function") {
+      window.TwoosSpa.navigateAdmin(url);
+      document.addEventListener(
+        "htmx:afterSwap",
+        function onSwap() {
+          document.removeEventListener("htmx:afterSwap", onSwap);
+          setListLoading(false);
+        },
+        { once: true }
+      );
+      // Safety if HTMX event is missed
+      setTimeout(function () {
+        setListLoading(false);
+      }, 2500);
+      return;
+    }
+
+    fetch(url, {
+      method: "GET",
+      credentials: "same-origin",
+      headers: {
+        "X-Requested-With": "XMLHttpRequest",
+        Accept: "text/html",
+      },
+    })
+      .then(function (res) {
+        return res.text();
+      })
+      .then(function (html) {
+        var doc = new DOMParser().parseFromString(html, "text/html");
+        var next = doc.querySelector("[data-uc-wrap]") || doc.querySelector("#result_list");
+        var cur = qs("[data-uc-wrap]") || qs("#result_list");
+        if (cur && next) {
+          cur.replaceWith(next);
+          if (window.Alpine && typeof window.Alpine.initTree === "function") {
+            try {
+              window.Alpine.initTree(next);
+            } catch (e) {}
+          }
+          document.dispatchEvent(new CustomEvent("twoos:spa-ready"));
+        } else {
+          window.location.href = url;
+          return;
+        }
+        setListLoading(false);
+      })
+      .catch(function () {
+        setListLoading(false);
+        window.location.href = url;
+      });
+  }
+
+  function saveUser(form) {
     if (!form || form.id !== "user-add-dialog-form") return;
-    ev.preventDefault();
-    ev.stopPropagation();
     if (submitting) return;
     submitting = true;
 
     var btn = qs("#user-add-dialog-submit", form);
-    if (btn) btn.disabled = true;
+    setSaveLoading(btn, true);
 
     var fd = new FormData(form);
     fd.set("_dialog", "1");
 
-    fetch(form.getAttribute("action") || dialogUrl(), {
+    fetch(form.getAttribute("action") || ADD_PATH + "/", {
       method: "POST",
       credentials: "same-origin",
       headers: {
@@ -238,12 +351,18 @@
       })
       .then(function (result) {
         submitting = false;
-        if (btn) btn.disabled = false;
 
         if (result.json && result.json.ok) {
           showToast(result.json.message || "Utilisateur créé.", false);
           closeDialog();
           refreshChangelist();
+          return;
+        }
+
+        setSaveLoading(btn, false);
+
+        if (result.json && result.json.ok === false) {
+          showToast(result.json.message || "Création impossible.", true);
           return;
         }
 
@@ -259,9 +378,20 @@
       })
       .catch(function () {
         submitting = false;
-        if (btn) btn.disabled = false;
+        setSaveLoading(btn, false);
         showToast("Erreur réseau lors de la création.", true);
       });
+  }
+
+  function onSubmit(ev) {
+    var form = ev.target;
+    if (!form || form.id !== "user-add-dialog-form") return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    if (typeof ev.stopImmediatePropagation === "function") {
+      ev.stopImmediatePropagation();
+    }
+    saveUser(form);
   }
 
   function maybeAutoOpen() {

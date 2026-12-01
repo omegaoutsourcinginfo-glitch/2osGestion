@@ -123,3 +123,14 @@ def script_user_add_dialog(request):
         + "?v="
         + _v("js/user_add_dialog.js", root=_ACCOUNTS_STATIC)
     )
+
+
+def script_inline_delete_confirm(request):
+    """Oui/Non modal before marking an inline row for deletion."""
+    if _is_login(request):
+        return ""
+    return (
+        static("projects/js/inline_delete_confirm.js")
+        + "?v="
+        + _v("js/inline_delete_confirm.js")
+    )

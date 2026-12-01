@@ -7,5 +7,8 @@ class AccountsConfig(AppConfig):
     verbose_name = "Comptes & utilisateurs"
 
     def ready(self) -> None:
-        # Register login signal handlers.
+        # Register login signal handlers + project activity audit.
         from . import signals  # noqa: F401
+        from .activity_signals import connect_activity_signals
+
+        connect_activity_signals()

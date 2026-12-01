@@ -855,7 +855,7 @@
   display: block;
   height: 100%;
   border-radius: 999px;
-  background: #059669;
+  background: #2563eb;
   min-width: 0;
 }
 
@@ -1261,7 +1261,7 @@
 .dark .annexe-badge.is-ok {
   color: var(--ok);
   background: var(--ok-soft);
-  border-color: rgba(52, 211, 153, 0.35);
+  border-color: rgba(96, 165, 250, 0.35);
 }
 
 .dark .annexe-badge.is-wait {

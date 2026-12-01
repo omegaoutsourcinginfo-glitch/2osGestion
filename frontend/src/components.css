@@ -2,22 +2,22 @@
  * Modern product UI (2026) — soft canvas, airy cards, crisp type.
  */
 @layer components {
-  /* Soft app canvas behind Unfold content (respects html.dark toggle) */
+  /* Simple neutral canvas — white / light gray only */
   body:not(.login) #main,
   body:not(.login) #content {
-    background:
-      radial-gradient(900px 420px at 0% -10%, rgba(37, 99, 235, 0.08), transparent 55%),
-      radial-gradient(700px 380px at 100% 0%, rgba(14, 165, 233, 0.06), transparent 50%),
-      #f4f7f6;
+    background: #f8fafc;
+  }
+
+  body:not(.login).bg-base-50,
+  body:not(.login) {
+    background-color: #f8fafc !important;
   }
 
   html.dark body:not(.login) #main,
   html.dark body:not(.login) #content,
   .dark body:not(.login) #main,
   .dark body:not(.login) #content {
-    background:
-      radial-gradient(900px 420px at 0% -10%, rgba(37, 99, 235, 0.12), transparent 55%),
-      #0b1220;
+    background: #0f172a;
   }
 
   .ui-page {

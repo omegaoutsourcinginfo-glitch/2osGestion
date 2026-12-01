@@ -11,7 +11,7 @@
   min-height: 100vh;
   display: grid;
   grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
-  background: #f3faf7;
+  background: #eff6ff;
   color: var(--login-ink);
   font-family: "Inter", "Segoe UI", sans-serif;
 }
@@ -19,10 +19,10 @@
 .dark .login-shell {
   --login-ink: #eff6ff;
   --login-muted: #94a3b8;
-  --login-line: #134e4a;
+  --login-line: #1e3a8a;
   --login-surface: #172554;
   --login-brand-soft: #172554;
-  background: #011911;
+  background: #0b1220;
 }
 
 .login-brand {
@@ -32,10 +32,10 @@
   flex-direction: column;
   justify-content: space-between;
   padding: clamp(2rem, 5vw, 3.5rem);
-  color: #f0fdf6;
+  color: #eff6ff;
   background:
-    radial-gradient(1200px 600px at 10% 0%, rgba(52, 211, 153, 0.35), transparent 55%),
-    radial-gradient(900px 500px at 90% 100%, rgba(6, 78, 59, 0.55), transparent 50%),
+    radial-gradient(1200px 600px at 10% 0%, rgba(96, 165, 250, 0.35), transparent 55%),
+    radial-gradient(900px 500px at 90% 100%, rgba(30, 64, 175, 0.55), transparent 50%),
     linear-gradient(155deg, var(--login-brand) 0%, var(--login-brand-deep) 52%, #172554 100%);
 }
 
@@ -182,6 +182,77 @@
   margin-top: 0.25rem;
 }
 
+/* Visible login fields — border + soft fill (not flat on white) */
+.login-panel-inner form .form-field label,
+.login-panel-inner form label {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: #334155;
+  margin-bottom: 0.35rem;
+}
+
+.login-panel-inner form input[type="text"],
+.login-panel-inner form input[type="email"],
+.login-panel-inner form input[type="password"],
+.login-panel-inner form input:not([type="hidden"]):not([type="checkbox"]):not([type="submit"]) {
+  display: block;
+  width: 100%;
+  height: 2.75rem;
+  margin: 0;
+  padding: 0.625rem 0.875rem;
+  border: 1.5px solid #cbd5e1 !important;
+  border-radius: 0.75rem !important;
+  background: #f8fafc !important;
+  color: var(--login-ink) !important;
+  font-size: 0.9375rem;
+  line-height: 1.25;
+  box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.04);
+  outline: none;
+  transition:
+    border-color 0.15s ease,
+    box-shadow 0.15s ease,
+    background-color 0.15s ease;
+}
+
+.login-panel-inner form input::placeholder {
+  color: #94a3b8;
+  opacity: 1;
+}
+
+.login-panel-inner form input:hover {
+  border-color: #94a3b8 !important;
+  background: #ffffff !important;
+}
+
+.login-panel-inner form input:focus,
+.login-panel-inner form input:focus-visible {
+  border-color: var(--login-brand) !important;
+  background: #ffffff !important;
+  box-shadow:
+    0 0 0 3px rgba(37, 99, 235, 0.18),
+    inset 0 1px 2px rgba(15, 23, 42, 0.03);
+}
+
+.dark .login-panel-inner form label {
+  color: #cbd5e1;
+}
+
+.dark .login-panel-inner form input[type="text"],
+.dark .login-panel-inner form input[type="email"],
+.dark .login-panel-inner form input[type="password"],
+.dark .login-panel-inner form input:not([type="hidden"]):not([type="checkbox"]):not([type="submit"]) {
+  border-color: #334155 !important;
+  background: #0f172a !important;
+  color: #f1f5f9 !important;
+}
+
+.dark .login-panel-inner form input:focus,
+.dark .login-panel-inner form input:focus-visible {
+  border-color: #60a5fa !important;
+  background: #0b1220 !important;
+  box-shadow: 0 0 0 3px rgba(96, 165, 250, 0.25);
+}
+
 .login-panel-inner .submit-row {
   min-height: 2.75rem;
   font-weight: 600;
@@ -207,7 +278,7 @@
 }
 
 .login-password-wrap input {
-  padding-inline-end: 2.75rem !important;
+  padding-inline-end: 2.85rem !important;
   width: 100%;
 }
 

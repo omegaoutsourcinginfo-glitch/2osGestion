@@ -224,8 +224,9 @@ UNFOLD = {
         "projects.admin_assets.script_logout_dialog",
         "projects.admin_assets.script_user_form_prefixes",
         "projects.admin_assets.script_user_add_dialog",
+        "projects.admin_assets.script_inline_delete_confirm",
     ],
-    # Blue product palette (black / white / blue)
+    # Primary blue for actions only; Unfold keeps default neutral base.
     "COLORS": {
         "primary": {
             "50": "#eff6ff",
@@ -264,6 +265,14 @@ UNFOLD = {
                         "icon": "group",
                         "link": reverse_lazy("admin:users_user_changelist"),
                         # Comptes = Super Admin only (not Utilisateur).
+                        "permission": lambda request: bool(
+                            getattr(request.user, "is_superuser", False)
+                        ),
+                    },
+                    {
+                        "title": _("Activité"),
+                        "icon": "history",
+                        "link": reverse_lazy("admin:accounts_activitylog_changelist"),
                         "permission": lambda request: bool(
                             getattr(request.user, "is_superuser", False)
                         ),
@@ -399,8 +408,13 @@ _email_use_tls = env.bool("EMAIL_USE_TLS", default=False)
 _email_use_ssl = env.bool("EMAIL_USE_SSL", default=False)
 DEFAULT_FROM_EMAIL = env(
     "DEFAULT_FROM_EMAIL",
-    default=f"noreply@{COMPANY_NAME.lower().replace(' ', '')}.local",
+    default=_email_user
+    or f"noreply@{COMPANY_NAME.lower().replace(' ', '')}.local",
 )
+# Project create/edit alerts — same admin as EMAIL_HOST_USER by default.
+# Override with PROJECT_NOTIFY_EMAILS=a@x.com,b@y.com if needed.
+_project_notify = env("PROJECT_NOTIFY_EMAILS", default="").strip()
+PROJECT_NOTIFY_EMAILS = _project_notify or _email_user
 if _email_host:
     MAILERS = {
         "default": {

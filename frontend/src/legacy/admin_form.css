@@ -138,9 +138,16 @@
   border-color: #1e40af !important;
 }
 
+/* Hide secondary save actions — keep only primary Enregistrer (+ Fermer). */
 #submit-row button[name="_continue"],
 #submit-row button[name="_addanother"],
 #submit-row button[name="_saveasnew"],
+#submit-row input[name="_continue"],
+#submit-row input[name="_addanother"],
+#submit-row input[name="_saveasnew"] {
+  display: none !important;
+}
+
 #submit-row a[href]:not([href*="/delete/"]) {
   border-radius: 0.75rem !important;
 }
@@ -171,73 +178,7 @@
   color: #fff !important;
 }
 
-/* Soft card shell for change-form content */
-body.change-form #content-main > form,
-body.change-form #content-main form.uf-shell,
-body.change-form .cf-shell > form {
-  display: block;
-}
-
-body.change-form #content-main > form > .flex.flex-col.gap-6,
-body.change-form .cf-panel-fields {
-  gap: 1.25rem;
-}
-
-body.change-form #content-main > form > .flex.flex-col.gap-6 > fieldset.module,
-body.change-form .cf-panel fieldset.module,
-body.change-form #content-main .inline-group,
-body.change-form .uf-shell .uf-body fieldset.module {
-  margin: 0;
-  overflow: hidden;
-  border: 1px solid rgba(226, 232, 240, 0.95);
-  border-radius: 1rem;
-  background: rgba(255, 255, 255, 0.96);
-  box-shadow: 0 8px 30px -20px rgba(15, 23, 42, 0.28);
-}
-
-.dark body.change-form #content-main > form > .flex.flex-col.gap-6 > fieldset.module,
-.dark body.change-form #content-main .inline-group,
-.dark body.change-form .uf-shell .uf-body fieldset.module,
-html.dark body.change-form #content-main > form > .flex.flex-col.gap-6 > fieldset.module,
-html.dark body.change-form #content-main .inline-group,
-html.dark body.change-form .uf-shell .uf-body fieldset.module {
-  border-color: #334155 !important;
-  background: rgba(15, 23, 42, 0.96) !important;
-}
-
-.dark body.change-form .uf-shell,
-.dark body.change-form .uf-body,
-html.dark body.change-form .uf-shell,
-html.dark body.change-form .uf-body {
-  background-color: #0f172a !important;
-}
-
-body.change-form fieldset.module h2,
-body.change-form .inline-group h2 {
-  letter-spacing: -0.02em;
-}
-
-body.change-form .form-row {
-  padding-block: 0.85rem;
-}
-
-body.change-form input[type="text"],
-body.change-form input[type="number"],
-body.change-form input[type="email"],
-body.change-form input[type="url"],
-body.change-form input[type="password"],
-body.change-form input[type="date"],
-body.change-form textarea,
-body.change-form select:not([multiple]):not(.select2-hidden-accessible) {
-  border-radius: 0.75rem !important;
-  min-height: 2.65rem;
-}
-
-body.change-form textarea {
-  min-height: 6.5rem;
-}
-
-/* Breathing room around fieldsets / inlines */
+/* Breathing room around fieldsets / inlines (Unfold default layout). */
 .change-form .inline-group,
 .change-form fieldset {
   margin-bottom: 1rem;
@@ -630,4 +571,37 @@ form.was-validated .form-row:has(:required:invalid) label,
   border-radius: 0.45rem;
   background: #2563eb;
   color: #fff !important;
+}
+
+/* Remap Unfold green success/checkbox accents ? product blue */
+.checked\:bg-green-500:checked,
+.checked\:bg-green-600:checked,
+.dark\:checked\:bg-green-700:checked,
+.bg-green-500,
+.bg-green-600,
+.bg-green-700,
+.bg-emerald-500,
+.bg-emerald-600,
+.bg-emerald-700 {
+  background-color: #2563eb !important;
+}
+
+.text-green-500,
+.text-green-600,
+.text-green-700,
+.text-emerald-500,
+.text-emerald-600,
+.text-emerald-700 {
+  color: #2563eb !important;
+}
+
+.border-green-500,
+.border-green-600,
+.border-emerald-500,
+.border-emerald-600 {
+  border-color: #2563eb !important;
+}
+
+.dark .dark\:checked\:bg-green-700:checked {
+  background-color: #1d4ed8 !important;
 }

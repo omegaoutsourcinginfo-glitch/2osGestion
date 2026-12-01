@@ -3,7 +3,8 @@
 
 {% block extrahead %}
 {{ block.super }}
-<script src="{% static 'accounts/js/user_add_dialog.js' %}?v=3" defer></script>
+<script src="{% static 'accounts/js/user_add_dialog.js' %}?v=6" defer></script>
+<script src="{% static 'accounts/js/user_edit_dialog.js' %}?v=1" defer></script>
 {% endblock %}
 
 {% block result_list %}
@@ -93,19 +94,23 @@
                 </p>
             </div>
 
-            <div class="mt-5 grid grid-cols-3 gap-1 border-y border-slate-100 py-4 dark:border-slate-800">
-                <div class="text-center">
-                    <div class="text-lg font-bold text-slate-800 dark:text-slate-100">{% if user.is_active %}1{% else %}0{% endif %}</div>
-                    <div class="mt-0.5 text-[0.62rem] font-semibold uppercase tracking-wider text-slate-400">Actif</div>
-                </div>
-                <div class="text-center">
-                    <div class="text-lg font-bold text-slate-800 dark:text-slate-100">{% if user.kind == "SUPER_ADMIN" %}1{% else %}0{% endif %}</div>
-                    <div class="mt-0.5 text-[0.62rem] font-semibold uppercase tracking-wider text-slate-400">Admin</div>
-                </div>
-                <div class="text-center">
-                    <div class="text-lg font-bold text-slate-800 dark:text-slate-100">{% if presence and presence.is_online %}1{% else %}0{% endif %}</div>
-                    <div class="mt-0.5 text-[0.62rem] font-semibold uppercase tracking-wider text-slate-400">En ligne</div>
-                </div>
+            <div class="mt-5 flex flex-wrap items-center justify-center gap-2 border-y border-slate-100 py-4 dark:border-slate-800">
+                {% if user.kind == "SUPER_ADMIN" %}
+                <span class="inline-flex items-center rounded-full bg-primary-50 px-2.5 py-1 text-[0.7rem] font-bold uppercase tracking-wide text-primary-700 dark:bg-primary-950/50 dark:text-primary-300">Admin</span>
+                {% else %}
+                <span class="inline-flex items-center rounded-full bg-slate-100 px-2.5 py-1 text-[0.7rem] font-bold uppercase tracking-wide text-slate-600 dark:bg-slate-800 dark:text-slate-300">Utilisateur</span>
+                {% endif %}
+                {% if presence and presence.is_online %}
+                <span class="inline-flex items-center gap-1 rounded-full bg-sky-50 px-2.5 py-1 text-[0.7rem] font-bold uppercase tracking-wide text-sky-700 dark:bg-sky-950/40 dark:text-sky-300">
+                    <span class="h-1.5 w-1.5 rounded-full bg-sky-500" aria-hidden="true"></span>
+                    En ligne
+                </span>
+                {% else %}
+                <span class="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-1 text-[0.7rem] font-bold uppercase tracking-wide text-slate-500 dark:bg-slate-800 dark:text-slate-400">
+                    <span class="h-1.5 w-1.5 rounded-full bg-slate-400" aria-hidden="true"></span>
+                    Hors ligne
+                </span>
+                {% endif %}
             </div>
 
             <div class="mt-auto pt-4">

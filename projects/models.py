@@ -134,17 +134,25 @@ class Project(TimeStampedModel):
     StatutProjet = StatutProjet
 
     code = models.CharField(max_length=5, unique=True, editable=False)
-    prefecture = models.CharField(max_length=255, verbose_name="Préfecture / Province")
-    commune = models.CharField(max_length=255, verbose_name="Commune")
+    prefecture = models.CharField(
+        max_length=255, blank=True, verbose_name="Préfecture / Province"
+    )
+    commune = models.CharField(max_length=255, blank=True, verbose_name="Commune")
     titre = models.CharField(max_length=255, verbose_name="Titre du projet")
-    consistance_globale = models.TextField(verbose_name="Consistance du projet")
+    consistance_globale = models.TextField(
+        blank=True, verbose_name="Consistance du projet"
+    )
     nombre_lots = models.PositiveIntegerField(
         null=True,
         blank=True,
         verbose_name="Nombre de lots / Unités",
     )
-    situation_localisation = models.TextField(verbose_name="Situation & Localisation")
-    voie_acces = models.CharField(max_length=255, verbose_name="Accès au site")
+    situation_localisation = models.TextField(
+        blank=True, verbose_name="Situation & Localisation"
+    )
+    voie_acces = models.CharField(
+        max_length=255, blank=True, verbose_name="Accès au site"
+    )
     emprise_servitudes = models.TextField(blank=True, verbose_name="Servitudes d'urbanisme")
     statut_actuel = models.CharField(
         max_length=20,
@@ -248,11 +256,15 @@ class TerrainMere(TimeStampedModel):
         related_name="terrain_mere",
         verbose_name="Projet",
     )
-    titre_foncier_mere = models.CharField(max_length=100, verbose_name="Titre foncier mère")
+    titre_foncier_mere = models.CharField(
+        max_length=100, blank=True, verbose_name="Titre foncier mère"
+    )
     suffixe = models.CharField(max_length=50, blank=True, verbose_name="Suffixe")
     superficie_totale = models.DecimalField(
         max_digits=12,
         decimal_places=2,
+        null=True,
+        blank=True,
         validators=[MinValueValidator(0)],
         verbose_name="Superficie totale",
     )
@@ -260,6 +272,7 @@ class TerrainMere(TimeStampedModel):
         max_length=2,
         choices=UniteSuperficie.choices,
         default=UniteSuperficie.M2,
+        blank=True,
         verbose_name="Unité",
     )
 
@@ -272,6 +285,8 @@ class TerrainMere(TimeStampedModel):
 
     @property
     def superficie_affichee(self) -> str:
+        if self.superficie_totale is None:
+            return ""
         return f"{self.superficie_totale} {self.get_superficie_unite_display()}"
 
 
@@ -288,16 +303,18 @@ class Autorisation(TimeStampedModel):
     type_permis = models.CharField(
         max_length=20,
         choices=TypePermis.choices,
+        blank=True,
         verbose_name="Type de permis",
     )
     precision_autre = models.CharField(
         max_length=255,
         blank=True,
         verbose_name="Si Autre, préciser",
-        help_text="Obligatoire lorsque le type est « Autre ».",
+        help_text="Précisez lorsque le type est « Autre ».",
     )
     numero_autorisation = models.CharField(
         max_length=100,
+        blank=True,
         verbose_name="Numéro d'autorisation",
     )
     date_delivrance = models.DateField(null=True, blank=True, verbose_name="Date de délivrance")
