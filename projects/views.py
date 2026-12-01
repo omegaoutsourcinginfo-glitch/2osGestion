@@ -9,11 +9,12 @@ from urllib.parse import quote_plus
 
 from django.contrib.admin.views.decorators import staff_member_required
 from django.core.exceptions import ObjectDoesNotExist
-from django.db.models import Prefetch, Q, QuerySet, Sum
-from django.http import HttpRequest, HttpResponse, JsonResponse
-from django.shortcuts import get_object_or_404, redirect
+from django.db.models import Prefetch, Q, QuerySet
+from django.http import HttpRequest, HttpResponse, HttpResponseBadRequest, JsonResponse
+from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
+from django.views.decorators.http import require_GET, require_POST
 
 from .models import (
     AnnexeDocument,
@@ -91,6 +92,17 @@ class SearchResult(TypedDict):
     code: str
     titre: str
     label: str
+    kind: str
+    kind_label: str
+    url: str
+
+
+SEARCH_KIND_LABELS: dict[str, str] = {
+    "project": "Projet",
+    "financement": "Planning financier",
+    "planning": "Planning d'exécution",
+    "annexe": "Annexes",
+}
 
 
 class RecentProject(TypedDict):
@@ -102,6 +114,30 @@ class RecentProject(TypedDict):
     url: str
 
 
+class DashboardUserRow(TypedDict):
+    username: str
+    full_name: str
+    is_online: bool
+    is_superuser: bool
+    last_seen_at: str
+    url: str
+
+
+PI_TABS: list[tuple[str, str]] = [
+    ("general", "Général"),
+    ("localisation", "Localisation"),
+    ("technique", "Technique"),
+    ("intervenants", "Intervenants"),
+    ("photos", "Photos"),
+    ("financement", "Financement"),
+    ("planning", "Planning"),
+    ("fichiers", "Fichiers"),
+    ("annexes", "Annexes"),
+]
+
+VALID_TABS: set[str] = {tab_id for tab_id, _label in PI_TABS}
+
+
 class ProjectFiche(TypedDict):
     project: Project
     terrain: TerrainMere | None
@@ -110,6 +146,7 @@ class ProjectFiche(TypedDict):
     financement: StructureFinancement | None
     fp_pct: float
     cmt_pct: float
+    cpc_doc: FileInfo | None
     documents: list[FileInfo]
     programme_docs: list[FileInfo]
     finance_docs: list[FileInfo]
@@ -127,6 +164,8 @@ class ProjectFiche(TypedDict):
     edit_url: str
     list_url: str
     crm_url: str
+    active_tab: str
+    pi_tabs: list[tuple[str, str]]
 
 
 class DashboardData(TypedDict):
@@ -135,10 +174,12 @@ class DashboardData(TypedDict):
     dash_total: int
     dash_instruction: int
     dash_execution: int
-    dash_investissement: Decimal | int
     dash_recent: list[RecentProject]
     dash_pct_instruction: int
     dash_pct_execution: int
+    dash_users_total: int
+    dash_users_online: int
+    dash_users: list[DashboardUserRow]
 
 
 def _typed_list(items: Iterable[RelatedT], item_type: type[RelatedT]) -> list[RelatedT]:
@@ -306,7 +347,7 @@ class ProjectViewSet:
     search_fields: list[str] = ["titre", "code"]
 
     def get_queryset(self) -> QuerySet[Project]:
-        return self.queryset.prefetch_related(
+        return self.queryset.select_related("created_by", "updated_by").prefetch_related(
             Prefetch(
                 "intervenants",
                 queryset=Intervenant.objects.order_by("nom_ou_cabinet"),
@@ -339,10 +380,22 @@ class ProjectViewSet:
     def retrieve(self, project: Project) -> ProjectFiche:
         financement = self._get_financement(project)
         fp_pct, cmt_pct = self.finance_percents(financement)
+        cpc_doc = None
+        if financement is not None and financement.cpc_excel:
+            cpc_doc = FileHelper.make_file_info(
+                label="CPC Excel",
+                file_field=financement.cpc_excel,
+                group="Financement",
+                uploaded_at=getattr(financement, "updated_at", None),
+            )
 
         all_docs = self.documents(project)
         programme_docs = [d for d in all_docs if d["group"] == "Programme technique"]
-        finance_docs = [d for d in all_docs if d["group"] == "Financement"]
+        finance_docs = [
+            d
+            for d in all_docs
+            if d["group"] == "Financement" and d.get("label") != "CPC Excel"
+        ]
         planning_docs = [d for d in all_docs if d["group"] == "Planning"]
 
         planning_phases = self.planning_phases(project)
@@ -368,6 +421,7 @@ class ProjectViewSet:
             "financement": financement,
             "fp_pct": fp_pct,
             "cmt_pct": cmt_pct,
+            "cpc_doc": cpc_doc,
             "documents": all_docs,
             "programme_docs": programme_docs,
             "finance_docs": finance_docs,
@@ -383,8 +437,10 @@ class ProjectViewSet:
             "planning_edit_url": self.planning_edit_link(project),
             "maps_url": self.google_maps_link(project),
             "edit_url": reverse("admin:projects_project_change", args=[project.pk]),
-            "list_url": reverse("admin:projects_project_changelist"),
+            "list_url": reverse("admin:index"),
             "crm_url": f"{reverse('admin:index')}?projet={project.code}",
+            "active_tab": "general",
+            "pi_tabs": PI_TABS,
         }
 
     def _get_terrain(self, project: Project) -> TerrainMere | None:
@@ -416,6 +472,14 @@ class ProjectViewSet:
 
         financement = self._get_financement(project)
         if financement is not None:
+            cpc_info = FileHelper.make_file_info(
+                label="CPC Excel",
+                file_field=financement.cpc_excel or None,
+                group="Financement",
+                uploaded_at=getattr(financement, "updated_at", None),
+            )
+            if cpc_info is not None:
+                documents.append(cpc_info)
             documents += FileHelper.list_uploaded_files(
                 document_list=_financement_documents(financement),
                 group="Financement",
@@ -589,9 +653,10 @@ class ProjectViewSet:
         return fp, cmt
 
     def search(self, q: str = "") -> list[SearchResult]:
+        """Project-only search (dashboard recent filter) — first letter(s) of code/title."""
         projects = Project.objects.filter(is_archived=False).order_by("-code")
         if q:
-            projects = projects.filter(Q(titre__icontains=q) | Q(code__icontains=q))
+            projects = projects.filter(_prefix_q(q, "titre", "code"))
 
         results: list[SearchResult] = []
         for project in projects[:12]:
@@ -600,9 +665,107 @@ class ProjectViewSet:
                     "code": project.code,
                     "titre": project.titre,
                     "label": f"{project.code} — {project.titre}",
+                    "kind": "project",
+                    "kind_label": SEARCH_KIND_LABELS["project"],
+                    "url": f"{reverse('admin:index')}?projet={project.code}",
                 }
             )
         return results
+
+
+def _prefix_q(q: str, *fields: str) -> Q:
+    """Match only from the start (first letter / prefix) of the given fields."""
+    query = Q()
+    for field in fields:
+        query |= Q(**{f"{field}__istartswith": q})
+    return query
+
+
+def _related_prefix_q(q: str) -> Q:
+    return _prefix_q(q, "project__titre", "project__code")
+
+
+def global_admin_search(q: str = "", per_kind: int = 8) -> list[SearchResult]:
+    """Search Projets + Planning financier + Planning d'exécution + Annexes.
+
+    Matches from the first letter of the code/title only (prefix / startswith).
+    """
+    q = (q or "").strip()
+    if not q:
+        return []
+
+    project_q = _prefix_q(q, "titre", "code")
+    related_q = _related_prefix_q(q)
+    results: list[SearchResult] = []
+
+    for project in (
+        Project.objects.filter(is_archived=False)
+        .filter(project_q)
+        .order_by("-code")[:per_kind]
+    ):
+        results.append(
+            {
+                "code": project.code,
+                "titre": project.titre,
+                "label": f"{project.code} — {project.titre}",
+                "kind": "project",
+                "kind_label": SEARCH_KIND_LABELS["project"],
+                "url": project.get_absolute_url(),
+            }
+        )
+
+    for obj in (
+        StructureFinancement.objects.filter(project__is_archived=False)
+        .filter(related_q)
+        .select_related("project")
+        .order_by("-project__code")[:per_kind]
+    ):
+        results.append(
+            {
+                "code": obj.project.code,
+                "titre": obj.project.titre,
+                "label": f"{obj.project.code} — {obj.project.titre}",
+                "kind": "financement",
+                "kind_label": SEARCH_KIND_LABELS["financement"],
+                "url": f"{obj.project.get_absolute_url()}#financement",
+            }
+        )
+
+    for obj in (
+        PlanningExecution.objects.filter(project__is_archived=False)
+        .filter(related_q)
+        .select_related("project")
+        .order_by("-project__code")[:per_kind]
+    ):
+        results.append(
+            {
+                "code": obj.project.code,
+                "titre": obj.project.titre,
+                "label": f"{obj.project.code} — {obj.project.titre}",
+                "kind": "planning",
+                "kind_label": SEARCH_KIND_LABELS["planning"],
+                "url": f"{obj.project.get_absolute_url()}#planning",
+            }
+        )
+
+    for obj in (
+        AnnexeDossier.objects.filter(project__is_archived=False)
+        .filter(related_q)
+        .select_related("project")
+        .order_by("-project__code")[:per_kind]
+    ):
+        results.append(
+            {
+                "code": obj.project.code,
+                "titre": obj.project.titre,
+                "label": f"{obj.project.code} — {obj.project.titre}",
+                "kind": "annexe",
+                "kind_label": SEARCH_KIND_LABELS["annexe"],
+                "url": f"{obj.project.get_absolute_url()}#annexes",
+            }
+        )
+
+    return results
 
 
 # Dashboard ViewSet
@@ -624,13 +787,6 @@ class DashboardViewSet:
             statut_actuel=Project.StatutProjet.EXECUTION
         ).count()
 
-        investissement = (
-            StructureFinancement.objects.filter(project__is_archived=False).aggregate(
-                total=Sum("investissement_total")
-            )["total"]
-            or 0
-        )
-
         recent: list[RecentProject] = []
         latest = active_projects.order_by("-updated_at", "-code")[:12]
         for project in latest:
@@ -645,16 +801,21 @@ class DashboardViewSet:
                 }
             )
 
+        from accounts.services import dashboard_users
+
+        users_data = dashboard_users()
         return {
             "dash_project": None,
             "dash_today": timezone.localdate(),
             "dash_total": total,
             "dash_instruction": instruction,
             "dash_execution": execution,
-            "dash_investissement": investissement,
             "dash_recent": recent,
             "dash_pct_instruction": FileHelper.percent(instruction, total),
             "dash_pct_execution": FileHelper.percent(execution, total),
+            "dash_users_total": users_data["dash_users_total"],
+            "dash_users_online": users_data["dash_users_online"],
+            "dash_users": users_data["dash_users"],
         }
 
 
@@ -676,6 +837,14 @@ def dashboard_callback(request: HttpRequest, context: DashboardData) -> Dashboar
     return context
 
 
+def _with_active_tab(fiche: ProjectFiche, active_tab: str) -> ProjectFiche:
+    tab = active_tab if active_tab in VALID_TABS else "general"
+    updated: ProjectFiche = dict(fiche)
+    updated["active_tab"] = tab
+    updated["pi_tabs"] = PI_TABS
+    return updated
+
+
 @staff_member_required
 def project_detail(request: HttpRequest, code: str) -> HttpResponse:
     get_object_or_404(Project, code=code)
@@ -684,7 +853,182 @@ def project_detail(request: HttpRequest, code: str) -> HttpResponse:
 
 
 @staff_member_required
-def project_search_autocomplete(request: HttpRequest) -> JsonResponse:
+def project_search_autocomplete(request: HttpRequest) -> HttpResponse:
     q = (request.GET.get("q") or "").strip()
-    results = ProjectViewSet().search(q)
-    return JsonResponse({"results": results})
+    results = global_admin_search(q) if q else []
+    return render(
+        request,
+        "projects/partials/search_autocomplete_results.html",
+        {"results": results, "q": q},
+    )
+
+
+@staff_member_required
+def dashboard_home(request: HttpRequest) -> HttpResponse:
+    return render(
+        request,
+        "projects/partials/dashboard_home.html",
+        DashboardViewSet().list(),
+    )
+
+
+@staff_member_required
+def dashboard_recent(request: HttpRequest) -> HttpResponse:
+    q = (request.GET.get("q") or "").strip()
+    if q:
+        matches = ProjectViewSet().search(q)
+        recent: list[RecentProject] = []
+        for item in matches:
+            project = Project.objects.filter(code=item["code"]).first()
+            if project is None:
+                continue
+            recent.append(
+                {
+                    "code": project.code,
+                    "titre": project.titre,
+                    "commune": project.commune,
+                    "statut_actuel": project.statut_actuel,
+                    "statut_label": project.get_statut_actuel_display(),
+                    "url": f"{reverse('admin:index')}?projet={project.code}",
+                }
+            )
+    else:
+        recent = DashboardViewSet().list()["dash_recent"]
+    return render(
+        request,
+        "projects/partials/dashboard_recent_list.html",
+        {"dash_recent": recent, "q": q},
+    )
+
+
+@staff_member_required
+@require_GET
+def financement_by_project(request: HttpRequest) -> JsonResponse:
+    """
+    AJAX: return existing FP / CMT / Total for a project.
+
+    Used by financement_total.js when the user picks a Projet
+    on Planning financier /add/.
+    """
+    project_id = request.GET.get("project")
+    if not project_id:
+        return JsonResponse({"ok": False, "error": "Projet manquant."}, status=400)
+    if not Project.objects.filter(pk=project_id).exists():
+        return JsonResponse({"ok": False, "error": "Projet introuvable."}, status=404)
+
+    financement = (
+        StructureFinancement.objects.filter(project_id=project_id)
+        .only(
+            "fonds_propres_fp",
+            "credit_moyen_terme_cmt",
+            "investissement_total",
+        )
+        .first()
+    )
+    if financement is None:
+        return JsonResponse(
+            {
+                "ok": True,
+                "exists": False,
+                "fonds_propres_fp": "0.00",
+                "credit_moyen_terme_cmt": "0.00",
+                "investissement_total": "0.00",
+                "investissement_total_display": "0,00",
+            }
+        )
+
+    total = financement.investissement_total
+    return JsonResponse(
+        {
+            "ok": True,
+            "exists": True,
+            "fonds_propres_fp": f"{financement.fonds_propres_fp:.2f}",
+            "credit_moyen_terme_cmt": f"{financement.credit_moyen_terme_cmt:.2f}",
+            "investissement_total": f"{total:.2f}",
+            "investissement_total_display": (
+                f"{total:,.2f}".replace(",", " ").replace(".", ",")
+            ),
+        }
+    )
+
+
+@staff_member_required
+@require_POST
+def cpc_preview_total(request: HttpRequest) -> JsonResponse:
+    """
+    AJAX preview: parse uploaded CPC .xlsx and return ligne-IV total.
+
+    Called by financement_total.js when the user selects a CPC file
+    (project tab or Planning financier form), before Enregistrer.
+    """
+    from django.conf import settings
+
+    uploaded = request.FILES.get("cpc_excel")
+    if uploaded is None:
+        return JsonResponse({"ok": False, "error": "Aucun fichier CPC reçu."}, status=400)
+    name = (uploaded.name or "").lower()
+    if not name.endswith(".xlsx"):
+        return JsonResponse(
+            {"ok": False, "error": "Format invalide — utilisez un fichier .xlsx."},
+            status=400,
+        )
+    max_size = getattr(settings, "MAX_UPLOAD_SIZE", 25 * 1024 * 1024)
+    if uploaded.size and uploaded.size > max_size:
+        return JsonResponse(
+            {"ok": False, "error": "Fichier CPC trop volumineux."},
+            status=400,
+        )
+    # .xlsx is a ZIP container; reject non-ZIP payloads despite .xlsx name.
+    header = uploaded.read(4)
+    if hasattr(uploaded, "seek"):
+        uploaded.seek(0)
+    if header != b"PK\x03\x04":
+        return JsonResponse(
+            {"ok": False, "error": "Format invalide — fichier .xlsx attendu."},
+            status=400,
+        )
+    from .cpc_import import CpcImportError, extract_total_investissement
+
+    try:
+        total = extract_total_investissement(uploaded)
+    except CpcImportError as exc:
+        return JsonResponse({"ok": False, "error": str(exc)}, status=400)
+    except Exception as exc:  # noqa: BLE001
+        return JsonResponse(
+            {"ok": False, "error": f"Impossible de lire le fichier CPC : {exc}"},
+            status=400,
+        )
+    return JsonResponse(
+        {
+            "ok": True,
+            "total": f"{total:.2f}",
+            # French display for the readonly Total investissement span.
+            "total_display": f"{total:,.2f}".replace(",", " ").replace(".", ","),
+        }
+    )
+
+
+@staff_member_required
+def project_fiche(request: HttpRequest, code: str) -> HttpResponse:
+    project_view = ProjectViewSet()
+    selected = project_view.get_object(code)
+    if selected is None:
+        return HttpResponseBadRequest("Projet introuvable")
+    fiche = _with_active_tab(project_view.retrieve(selected), "general")
+    return render(request, "projects/partials/project_fiche_root.html", fiche)
+
+
+@staff_member_required
+def project_tab(request: HttpRequest, code: str, tab: str) -> HttpResponse:
+    if tab not in VALID_TABS:
+        return HttpResponseBadRequest("Onglet invalide")
+    project_view = ProjectViewSet()
+    selected = project_view.get_object(code)
+    if selected is None:
+        return HttpResponseBadRequest("Projet introuvable")
+    fiche = _with_active_tab(project_view.retrieve(selected), tab)
+    return render(
+        request,
+        "projects/partials/project_tab_content.html",
+        {**fiche, "tab": tab},
+    )

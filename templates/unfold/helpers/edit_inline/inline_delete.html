@@ -1,0 +1,20 @@
+{% load unfold %}
+
+{% if inline_admin_formset.formset.can_delete and inline_admin_formset.has_delete_permission %}
+    <button
+        type="button"
+        class="cursor-pointer flex h-[38px] w-[38px] items-center justify-center rounded-default select-none transition-colors hover:bg-base-50 dark:hover:bg-base-800 border-0 bg-transparent p-0"
+        data-inline-delete-btn
+        {% if not inline_admin_form.original %}data-inline-delete-empty="1"{% endif %}
+        title="Supprimer"
+        aria-label="Supprimer"
+    >
+        <span class="material-symbols-outlined md-18 text-red-600 dark:text-red-500" aria-hidden="true">delete</span>
+    </button>
+
+    {% if inline_admin_form.original %}
+        <div class="hidden" data-inline-delete-field>
+            {{ inline_admin_form.deletion_field.field|add_css_class:"delete" }}
+        </div>
+    {% endif %}
+{% endif %}

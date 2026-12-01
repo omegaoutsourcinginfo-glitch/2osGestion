@@ -1,0 +1,65 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${DB_NAME:-2osgestion}
+      POSTGRES_USER: ${DB_USER:-2osgestion}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-change-me}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-2osgestion} -d ${DB_NAME:-2osgestion}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  web:
+    build: .
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env
+    environment:
+      DJANGO_DEBUG: ${DJANGO_DEBUG:-1}
+      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:-django-insecure-docker-dev-only-change-me}
+      DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:-localhost,127.0.0.1,web,testserver}
+      DJANGO_DB_ENGINE: postgres
+      USE_POSTGRES: "1"
+      DB_NAME: ${DB_NAME:-2osgestion}
+      DB_USER: ${DB_USER:-2osgestion}
+      DB_PASSWORD: ${DB_PASSWORD:-change-me}
+      DB_HOST: db
+      DB_PORT: "5432"
+      POSTGRES_DB: ${DB_NAME:-2osgestion}
+      POSTGRES_USER: ${DB_USER:-2osgestion}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-change-me}
+      POSTGRES_HOST: db
+      POSTGRES_PORT: "5432"
+      RUN_MIGRATIONS: ${RUN_MIGRATIONS:-1}
+      COMPANY_NAME: ${COMPANY_NAME:-2os Gestion}
+    volumes:
+      - ./media:/app/media
+      - ./core:/app/core
+      - ./users:/app/users
+      - ./accounts:/app/accounts
+      - ./projects:/app/projects
+      - ./templates:/app/templates
+      - ./manage.py:/app/manage.py
+      - ./docker/entrypoint.sh:/app/docker/entrypoint.sh
+    depends_on:
+      db:
+        condition: service_healthy
+    # Local DX: runserver. Production image default is gunicorn.
+    command: python manage.py runserver 0.0.0.0:8000
+
+  # Local inbox for password emails — UI http://127.0.0.1:8025  SMTP :1025
+  mailpit:
+    image: axllent/mailpit:latest
+    ports:
+      - "1025:1025"
+      - "8025:8025"
+
+volumes:
+  pgdata:

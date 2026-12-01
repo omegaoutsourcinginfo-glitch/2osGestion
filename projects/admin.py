@@ -11,17 +11,59 @@ from unfold.enums import ActionVariant
 from .models import (
     AnnexeDocument,
     AnnexeDossier,
+    ApprovisionnementDocument,
     Autorisation,
     FinancementDocument,
     Intervenant,
+    InventaireDocument,
+    InventaireDossier,
+    MaterielDocument,
+    MateriauxDocument,
+    MateriauxDossier,
+    PlanningApprovisionnement,
     PlanningDocument,
     PlanningExecution,
+    PlanningMateriel,
     Project,
     ProjectDocument,
     ProjectImage,
     StructureFinancement,
     TerrainMere,
 )
+
+
+class AdminNotifyOnSaveMixin:
+    """E-mail the admin (EMAIL_HOST_USER) after create/update in admin."""
+
+    notify_label = None  # optional override of model verbose_name
+
+    def _send_admin_notify(self, request, obj, *, created: bool) -> None:
+        try:
+            from .services import notify_admin_record_saved
+
+            notify_admin_record_saved(
+                obj,
+                getattr(request, "user", None),
+                created=created,
+                label=self.notify_label
+                or str(self.model._meta.verbose_name),
+            )
+        except Exception:  # noqa: BLE001
+            import logging
+
+            logging.getLogger(__name__).exception(
+                "Admin notify e-mail failed for %s pk=%s",
+                self.model._meta.label,
+                getattr(obj, "pk", None),
+            )
+
+    def response_add(self, request, obj, post_url_continue=None):
+        self._send_admin_notify(request, obj, created=True)
+        return super().response_add(request, obj, post_url_continue)
+
+    def response_change(self, request, obj):
+        self._send_admin_notify(request, obj, created=False)
+        return super().response_change(request, obj)
 
 
 class EditUpdateActionsMixin:
@@ -40,6 +82,27 @@ class EditUpdateActionsMixin:
         opts = self.model._meta
         return redirect(
             reverse(f"admin:{opts.app_label}_{opts.model_name}_change", args=[object_id])
+        )
+
+
+class ProjectFicheListLinkMixin:
+    """Changelist code/titre open the project fiche (optional tab hash)."""
+
+    fiche_tab = ""
+
+    def _fiche_url(self, project):
+        url = project.get_absolute_url()
+        tab = getattr(self, "fiche_tab", "") or ""
+        if tab:
+            return f"{url}#{tab}"
+        return url
+
+    def _fiche_link(self, project, text):
+        return format_html(
+            '<a class="project-detail-link" href="{}" data-detail-url="{}">{}</a>',
+            self._fiche_url(project),
+            self._fiche_url(project),
+            text,
         )
 
 
@@ -115,7 +178,38 @@ class SimpleSaveMixin:
         return super().changeform_view(request, object_id, form_url, extra_context)
 
 
-class TerrainMereAdminForm(forms.ModelForm):
+class RebindInlinesToSavedParentMixin:
+    """Fix inline saves when form.save() swaps to an existing OneToOne parent.
+
+    Admin builds formsets against a placeholder instance. If the form later
+    replaces ``instance`` with a row already in the DB (upsert-by-project),
+    inlines still point at the unsaved placeholder and raise:
+    ``save() prohibited … unsaved related object 'planning'``.
+    """
+
+    def save_related(self, request, form, formsets, change):
+        parent = form.instance
+        if parent.pk is None:
+            parent.save()
+        for formset in formsets:
+            formset.instance = parent
+            fk = getattr(formset, "fk", None)
+            if fk is not None:
+                for inline_form in formset.forms:
+                    setattr(inline_form.instance, fk.name, parent)
+        super().save_related(request, form, formsets, change)
+
+
+class OptionalInlineFieldsMixin:
+    """Project tabs: no field is required (empty tab is OK)."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        for field in self.fields.values():
+            field.required = False
+
+
+class TerrainMereAdminForm(OptionalInlineFieldsMixin, forms.ModelForm):
     """Ignore model default on superficie_unite for empty extra inlines."""
 
     class Meta:
@@ -141,61 +235,345 @@ class TerrainMereInline(StackedInline):
     tab = True
 
 
+class AutorisationAdminForm(OptionalInlineFieldsMixin, forms.ModelForm):
+    class Meta:
+        model = Autorisation
+        fields = (
+            "type_permis",
+            "precision_autre",
+            "numero_autorisation",
+            "date_delivrance",
+        )
+        widgets = {
+            "date_delivrance": forms.DateInput(
+                format="%Y-%m-%d",
+                attrs={"type": "date"},
+            ),
+            "type_permis": forms.Select(attrs={"data-autre-precision": "1"}),
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        field = self.fields.get("date_delivrance")
+        if field is not None:
+            field.input_formats = ["%Y-%m-%d", "%d/%m/%Y", "%d-%m-%Y"]
+
+    def has_changed(self):
+        if not super().has_changed():
+            return False
+        if self.instance.pk:
+            return True
+        # Empty Permis tab must not create a blank Autorisation row.
+        meaningful = (
+            "type_permis",
+            "precision_autre",
+            "numero_autorisation",
+            "date_delivrance",
+        )
+        return any(name in self.changed_data for name in meaningful)
+
+    def clean(self):
+        cleaned = super().clean()
+        if not self.has_changed() and not self.instance.pk:
+            return cleaned
+        if cleaned.get("type_permis") == "AUTRE" and not (
+            cleaned.get("precision_autre") or ""
+        ).strip():
+            self.add_error(
+                "precision_autre",
+                "Précisez le type de permis lorsque « Autre » est sélectionné.",
+            )
+        if cleaned.get("type_permis") != "AUTRE":
+            cleaned["precision_autre"] = ""
+        return cleaned
+
+
 class AutorisationInline(StackedInline):
     model = Autorisation
-    fields = ("type_permis", "numero_autorisation", "date_delivrance")
+    form = AutorisationAdminForm
+    fields = (
+        "type_permis",
+        "precision_autre",
+        "numero_autorisation",
+        "date_delivrance",
+    )
     can_delete = False
     extra = 1
     max_num = 1
     tab = True
 
 
+class ProjectIntervenantThroughForm(OptionalInlineFieldsMixin, forms.ModelForm):
+    """Intervenants are optional on the project form (empty extra row is OK)."""
+
+    class Meta:
+        model = Project.intervenants.through
+        fields = ("intervenant",)
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if "intervenant" in self.fields:
+            self.fields["intervenant"].widget.attrs["data-placeholder"] = (
+                "Rechercher un intervenant…"
+            )
+
+    def has_changed(self):
+        if self.instance.pk:
+            return super().has_changed()
+        if not self.is_bound:
+            return False
+        return bool(str(self.data.get(self.add_prefix("intervenant"), "") or "").strip())
+
+
 class IntervenantInline(TabularInline):
     model = Project.intervenants.through
+    form = ProjectIntervenantThroughForm
     autocomplete_fields = ("intervenant",)
-    extra = 0
+    # Show one empty row on add — with extra=0 the tab looked blank.
+    extra = 1
     tab = True
     verbose_name = "Intervenant"
     verbose_name_plural = "Intervenants"
+    show_change_link = False
+
+    def formfield_for_foreignkey(self, db_field, request, **kwargs):
+        formfield = super().formfield_for_foreignkey(db_field, request, **kwargs)
+        if db_field.name == "intervenant" and formfield is not None:
+            formfield.required = False
+            formfield.widget.attrs["data-placeholder"] = "Rechercher un intervenant…"
+            # Keep the row simple: select only (no ⋮ related links).
+            widget = formfield.widget
+            for attr in (
+                "can_add_related",
+                "can_change_related",
+                "can_delete_related",
+                "can_view_related",
+            ):
+                if hasattr(widget, attr):
+                    setattr(widget, attr, False)
+        return formfield
+
+
+class ProjectDocumentAdminForm(OptionalInlineFieldsMixin, forms.ModelForm):
+    class Meta:
+        model = ProjectDocument
+        fields = ("kind", "fichier")
+
+    def has_changed(self):
+        # Extra row with only the default "kind" select must not count as filled
+        # (otherwise Django requires fichier and blocks Enregistrer).
+        if self.instance.pk:
+            return super().has_changed()
+        file_name = self.add_prefix("fichier")
+        if not self.files.get(file_name):
+            return False
+        return True
+
+    def clean(self):
+        cleaned = super().clean()
+        fichier = cleaned.get("fichier")
+        kind = cleaned.get("kind")
+        if fichier and not kind:
+            self.add_error("kind", "Indiquez le type de document.")
+        return cleaned
 
 
 class ProjectDocumentInline(TabularInline):
     model = ProjectDocument
+    form = ProjectDocumentAdminForm
+    # One empty row for UX; has_changed() ignores it until a file is chosen.
     extra = 1
     tab = True
     fields = ("kind", "fichier")
     verbose_name = "Document technique"
-    verbose_name_plural = "Documents techniques (plusieurs par type)"
+    verbose_name_plural = "Documents techniques"
+
+
+class ProjectImageAdminForm(OptionalInlineFieldsMixin, forms.ModelForm):
+    class Meta:
+        model = ProjectImage
+        fields = ("image", "legende")
+
+    def has_changed(self):
+        if self.instance.pk:
+            return super().has_changed()
+        file_name = self.add_prefix("image")
+        if not self.files.get(file_name):
+            return False
+        return True
 
 
 class ProjectImageInline(TabularInline):
     model = ProjectImage
-    extra = 2
+    form = ProjectImageAdminForm
+    # One empty row for UX; has_changed() ignores it until an image is chosen.
+    extra = 1
     tab = True
-    fields = ("image", "legende", "ordre")
+    fields = ("image", "legende")
     verbose_name = "Image"
-    verbose_name_plural = "Images du projet (plusieurs)"
+    verbose_name_plural = "Images"
+
+
+class StructureFinancementCpcForm(OptionalInlineFieldsMixin, forms.ModelForm):
+    """
+    Project-form CPC upload.
+
+    On a new .xlsx, parse ligne IV and store it in investissement_total.
+    Empty extra row is ignored until a file is chosen (has_changed).
+    """
+
+    class Meta:
+        model = StructureFinancement
+        fields = ("cpc_excel",)
+
+    def has_changed(self):
+        # Do not create a blank StructureFinancement when the CPC tab is empty.
+        if self.instance.pk:
+            return super().has_changed()
+        return bool(self.files.get(self.add_prefix("cpc_excel")))
+
+    def clean_cpc_excel(self):
+        uploaded = self.cleaned_data.get("cpc_excel")
+        if not uploaded:
+            return uploaded
+        file_key = self.add_prefix("cpc_excel")
+        # Skip re-parse when the field still holds the already-saved file.
+        if not self.files.get(file_key):
+            return uploaded
+        from .cpc_import import CpcImportError, extract_total_investissement
+
+        try:
+            total = extract_total_investissement(uploaded)
+        except CpcImportError as exc:
+            raise ValidationError(str(exc)) from exc
+        except Exception as exc:  # noqa: BLE001
+            raise ValidationError(
+                f"Impossible de lire le fichier CPC Excel : {exc}"
+            ) from exc
+        # Stash IV amount for save(); rewind so FileField can store the upload.
+        self.cleaned_data["_cpc_investissement_total"] = total
+        if hasattr(uploaded, "seek"):
+            uploaded.seek(0)
+        return uploaded
+
+    def save(self, commit=True):
+        cpc_total = self.cleaned_data.get("_cpc_investissement_total")
+        if cpc_total is not None:
+            self.instance.apply_cpc_total(cpc_total)
+        return super().save(commit=commit)
+
+
+class StructureFinancementInline(StackedInline):
+    """
+    Project admin tab « CPC / Investissement ».
+
+    Shows CPC Excel upload + live Total investissement (DH).
+    One row max (OneToOne with Project).
+    """
+
+    model = StructureFinancement
+    form = StructureFinancementCpcForm
+    fields = ("cpc_excel", "total_live")
+    readonly_fields = ("total_live",)
+    extra = 1
+    max_num = 1
+    can_delete = False
+    tab = True
+    verbose_name = "CPC / Investissement"
+    verbose_name_plural = "CPC / Total investissement"
+
+    @admin.display(description="Total investissement (DH)")
+    def total_live(self, obj):
+        # Class is updated by financement_total.js after CPC file selection.
+        value = obj.investissement_total if obj and obj.pk else 0
+        return format_html(
+            '<span id="id_investissement_total_live" class="js-investissement-total-live font-semibold text-lg">{}</span>',
+            f"{value:,.2f}".replace(",", " ").replace(".", ","),
+        )
+
+
+class FinancementDocumentAdminForm(forms.ModelForm):
+    class Meta:
+        model = FinancementDocument
+        fields = ("fichier",)
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["fichier"].required = False
+
+    def has_changed(self):
+        if self.instance.pk:
+            return super().has_changed()
+        return bool(self.files.get(self.add_prefix("fichier")))
 
 
 class FinancementDocumentInline(TabularInline):
     model = FinancementDocument
+    form = FinancementDocumentAdminForm
     extra = 1
     fields = ("fichier",)
     verbose_name = "Document PDF"
-    verbose_name_plural = "Documents financement (plusieurs PDF)"
+    verbose_name_plural = "Documents financement"
+
+
+class PlanningDocumentAdminForm(forms.ModelForm):
+    class Meta:
+        model = PlanningDocument
+        fields = ("phase", "fichier")
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        # Extra empty row: phase alone must not force a file.
+        self.fields["phase"].required = False
+        self.fields["fichier"].required = False
+
+    def has_changed(self):
+        if self.instance.pk:
+            return super().has_changed()
+        return bool(self.files.get(self.add_prefix("fichier")))
+
+    def clean(self):
+        cleaned = super().clean()
+        if cleaned.get("fichier") and not cleaned.get("phase"):
+            self.add_error("phase", "Indiquez la phase du document.")
+        return cleaned
 
 
 class PlanningDocumentInline(TabularInline):
     model = PlanningDocument
+    form = PlanningDocumentAdminForm
     extra = 1
     fields = ("phase", "fichier")
     verbose_name = "PDF"
-    verbose_name_plural = "PDFs par phase (plusieurs fichiers)"
+    verbose_name_plural = "PDFs par phase"
     tab = True
+
+
+class AnnexeDocumentAdminForm(forms.ModelForm):
+    class Meta:
+        model = AnnexeDocument
+        fields = ("kind", "fichier")
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["kind"].required = False
+        self.fields["fichier"].required = False
+
+    def has_changed(self):
+        if self.instance.pk:
+            return super().has_changed()
+        return bool(self.files.get(self.add_prefix("fichier")))
+
+    def clean(self):
+        cleaned = super().clean()
+        if cleaned.get("fichier") and not cleaned.get("kind"):
+            self.add_error("kind", "Indiquez le type de pièce.")
+        return cleaned
 
 
 class AnnexeDocumentInline(TabularInline):
     model = AnnexeDocument
+    form = AnnexeDocumentAdminForm
     extra = 1
     fields = ("kind", "fichier")
     verbose_name = "PDF"
@@ -207,24 +585,37 @@ class AnnexeDocumentInline(TabularInline):
 class ProjectAdmin(SimpleSaveMixin, ModelAdmin):
     # No bulk checkboxes on the changelist.
     actions = None
+    change_list_template = "admin/projects/project/change_list.html"
+    change_form_show_cancel_button = True
     list_display = (
         "code_link",
         "titre_link",
         "statut_link",
+        "created_by_display",
+        "updated_by_display",
     )
     list_display_links = None
     list_per_page = 10
     show_full_result_count = False
+    list_select_related = ("created_by", "updated_by")
     search_fields = ("code", "titre", "prefecture", "commune")
-    list_filter = ("statut_actuel", "is_archived", "prefecture", "commune")
+    list_filter = ("statut_actuel", "is_archived", "prefecture", "commune", "created_by")
     ordering = ("-code",)
-    readonly_fields = ("code_display", "is_archived", "created_at", "updated_at")
+    readonly_fields = (
+        "code_display",
+        "is_archived",
+        "created_at",
+        "updated_at",
+        "created_by",
+        "updated_by",
+    )
     inlines = (
         TerrainMereInline,
         AutorisationInline,
         IntervenantInline,
         ProjectDocumentInline,
         ProjectImageInline,
+        StructureFinancementInline,
     )
     actions_detail = ["voir_fiche", "modifier", "modifier_financement", "modifier_planning"]
     actions_list = ["voir_archives"]
@@ -232,14 +623,25 @@ class ProjectAdmin(SimpleSaveMixin, ModelAdmin):
     actions_row = ["voir_fiche", "modifier", "voir_archive"]
 
     class Media:
-        js = ("projects/js/changelist_row_detail.js",)
-        css = {"all": ("projects/css/changelist_row.css",)}
+        js = (
+            "projects/js/autre_precision.js",
+            "projects/js/financement_total.js",
+            "projects/js/changelist_row_detail.js",
+        )
 
     fieldsets = (
-        ("Identification", {"classes": ["tab"], "fields": ("code_display", "titre", "statut_actuel", "is_archived")}),
-        ("Localisation", {"classes": ["tab"], "fields": ("prefecture", "commune", "situation_localisation", "voie_acces")}),
-        ("Description", {"classes": ["tab"], "fields": ("consistance_globale", "nombre_lots", "emprise_servitudes")}),
-        ("Historique", {"classes": ["tab"], "fields": ("created_at", "updated_at")}),
+        ("Identification", {"fields": ("code_display", "titre", "statut_actuel", "is_archived")}),
+        ("Localisation", {"fields": ("prefecture", "commune", "situation_localisation", "voie_acces")}),
+        ("Description", {"fields": ("consistance_globale", "nombre_lots", "emprise_servitudes")}),
+        (
+            "Historique",
+            {
+                "fields": (
+                    ("created_by", "created_at"),
+                    ("updated_by", "updated_at"),
+                )
+            },
+        ),
     )
 
     def changelist_view(self, request, extra_context=None):
@@ -258,11 +660,50 @@ class ProjectAdmin(SimpleSaveMixin, ModelAdmin):
     def get_fieldsets(self, request, obj=None):
         if obj is None:
             return (
-                ("Identification", {"classes": ["tab"], "fields": ("code_display", "titre", "statut_actuel")}),
-                ("Localisation", {"classes": ["tab"], "fields": ("prefecture", "commune", "situation_localisation", "voie_acces")}),
-                ("Description", {"classes": ["tab"], "fields": ("consistance_globale", "nombre_lots", "emprise_servitudes")}),
+                ("Identification", {"fields": ("code_display", "titre", "statut_actuel")}),
+                ("Localisation", {"fields": ("prefecture", "commune", "situation_localisation", "voie_acces")}),
+                ("Description", {"fields": ("consistance_globale", "nombre_lots", "emprise_servitudes")}),
             )
         return self.fieldsets
+
+    def save_model(self, request, obj, form, change):
+        user = request.user if request.user.is_authenticated else None
+        if not change and user is not None and obj.created_by_id is None:
+            obj.created_by = user
+        if user is not None:
+            obj.updated_by = user
+        changed_fields = list(getattr(form, "changed_data", []) or [])
+        super().save_model(request, obj, form, change)
+        # Notify staff by e-mail (create / edit) — never block the save.
+        try:
+            from .services import notify_project_saved
+
+            notify_project_saved(
+                obj,
+                user,
+                created=not change,
+                changed_fields=changed_fields,
+            )
+        except Exception:  # noqa: BLE001
+            import logging
+
+            logging.getLogger(__name__).exception(
+                "Project notify e-mail failed for %s", getattr(obj, "code", obj.pk)
+            )
+
+    @admin.display(description="Créé par", ordering="created_by")
+    def created_by_display(self, obj):
+        if obj.created_by_id and obj.created_by:
+            name = obj.created_by.get_full_name() or obj.created_by.email
+            return name
+        return "—"
+
+    @admin.display(description="Modifié par", ordering="updated_by")
+    def updated_by_display(self, obj):
+        if obj.updated_by_id and obj.updated_by:
+            name = obj.updated_by.get_full_name() or obj.updated_by.email
+            return name
+        return "—"
 
     @admin.display(description="Code")
     def code_display(self, obj):
@@ -386,12 +827,48 @@ class ProjectAdmin(SimpleSaveMixin, ModelAdmin):
         )
 
 
+class IntervenantAdminForm(forms.ModelForm):
+    class Meta:
+        model = Intervenant
+        fields = (
+            "type_intervenant",
+            "precision_autre",
+            "nom_ou_cabinet",
+            "contact",
+        )
+        widgets = {
+            "type_intervenant": forms.Select(attrs={"data-autre-precision": "1"}),
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if "precision_autre" in self.fields:
+            self.fields["precision_autre"].required = False
+
+    def clean(self):
+        cleaned = super().clean()
+        if cleaned.get("type_intervenant") == "AUTRE" and not (
+            cleaned.get("precision_autre") or ""
+        ).strip():
+            self.add_error(
+                "precision_autre",
+                "Précisez le type d'intervenant lorsque « Autre » est sélectionné.",
+            )
+        if cleaned.get("type_intervenant") != "AUTRE":
+            cleaned["precision_autre"] = ""
+        return cleaned
+
+
 @admin.register(Intervenant)
-class IntervenantAdmin(EditUpdateActionsMixin, ModelAdmin):
-    list_display = ("nom_ou_cabinet", "type_intervenant", "contact")
-    search_fields = ("nom_ou_cabinet", "contact")
+class IntervenantAdmin(AdminNotifyOnSaveMixin, EditUpdateActionsMixin, ModelAdmin):
+    form = IntervenantAdminForm
+    list_display = ("nom_ou_cabinet", "type_intervenant", "precision_autre", "contact")
+    search_fields = ("nom_ou_cabinet", "contact", "precision_autre")
     list_filter = ("type_intervenant",)
-    fields = ("type_intervenant", "nom_ou_cabinet", "contact")
+    fields = ("type_intervenant", "precision_autre", "nom_ou_cabinet", "contact")
+
+    class Media:
+        js = ("projects/js/autre_precision.js",)
 
     def has_module_permission(self, request):
         # Hidden from the sidebar; reached from the project page's Intervenants tab.
@@ -403,7 +880,23 @@ class StructureFinancementAdminForm(forms.ModelForm):
 
     class Meta:
         model = StructureFinancement
-        fields = "__all__"
+        # CPC Excel upload hidden from this form (kept on the model).
+        exclude = ("cpc_excel", "investissement_total")
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        # FP / CMT optional (default 0) — no red asterisk.
+        for name in ("fonds_propres_fp", "credit_moyen_terme_cmt"):
+            if name in self.fields:
+                self.fields[name].required = False
+
+    def clean_fonds_propres_fp(self):
+        value = self.cleaned_data.get("fonds_propres_fp")
+        return value if value is not None else 0
+
+    def clean_credit_moyen_terme_cmt(self):
+        value = self.cleaned_data.get("credit_moyen_terme_cmt")
+        return value if value is not None else 0
 
     def validate_unique(self):
         exclude = self._get_validation_exclusions()
@@ -415,28 +908,55 @@ class StructureFinancementAdminForm(forms.ModelForm):
             self._update_errors(error)
 
     def save(self, commit=True):
+        # FP/CMT are independent from Total on this form.
+        # Keep stored Total (CPC IV) when updating an existing financement.
         if not self.instance.pk:
             existing = StructureFinancement.objects.filter(
                 project=self.cleaned_data["project"]
             ).first()
             if existing is not None:
                 existing.fonds_propres_fp = self.cleaned_data["fonds_propres_fp"]
-                existing.credit_moyen_terme_cmt = self.cleaned_data["credit_moyen_terme_cmt"]
+                existing.credit_moyen_terme_cmt = self.cleaned_data[
+                    "credit_moyen_terme_cmt"
+                ]
                 self.instance = existing
                 if commit:
-                    existing.save()
+                    # Avoid model.save() recomputing Total = FP+CMT when no CPC file.
+                    existing.save(
+                        update_fields=[
+                            "fonds_propres_fp",
+                            "credit_moyen_terme_cmt",
+                            "updated_at",
+                        ]
+                    )
                     self._save_m2m()
                 else:
                     self.save_m2m = self._save_m2m
                 return existing
+
+        if not self.instance.pk and not self.instance.investissement_total:
+            self.instance.investissement_total = (
+                self.cleaned_data["fonds_propres_fp"]
+                + self.cleaned_data["credit_moyen_terme_cmt"]
+            )
         return super().save(commit=commit)
 
 
 @admin.register(StructureFinancement)
-class StructureFinancementAdmin(ProjectArchiveRowMixin, SimpleSaveMixin, ModelAdmin):
+class StructureFinancementAdmin(
+    AdminNotifyOnSaveMixin,
+    ProjectFicheListLinkMixin,
+    RebindInlinesToSavedParentMixin,
+    ProjectArchiveRowMixin,
+    SimpleSaveMixin,
+    ModelAdmin,
+):
     form = StructureFinancementAdminForm
+    notify_label = "Planning financier"
+    fiche_tab = "financement"
     # No bulk checkboxes on the changelist.
     actions = None
+    autocomplete_fields = ("project",)
     list_display = (
         "project_code",
         "project_titre",
@@ -444,7 +964,7 @@ class StructureFinancementAdmin(ProjectArchiveRowMixin, SimpleSaveMixin, ModelAd
         "credit_moyen_terme_cmt",
         "investissement_total",
     )
-    list_display_links = ("project_code", "project_titre")
+    list_display_links = None
     list_per_page = 10
     show_full_result_count = False
     list_select_related = ("project",)
@@ -458,8 +978,10 @@ class StructureFinancementAdmin(ProjectArchiveRowMixin, SimpleSaveMixin, ModelAd
     actions_list = ["voir_archives"]
 
     class Media:
-        js = ("projects/js/financement_total.js",)
-        css = {"all": ("projects/css/changelist_row.css",)}
+        js = (
+            "projects/js/financement_total.js",
+            "projects/js/changelist_row_detail.js",
+        )
 
     fieldsets = (
         (
@@ -468,13 +990,22 @@ class StructureFinancementAdmin(ProjectArchiveRowMixin, SimpleSaveMixin, ModelAd
                 "fields": ("project",),
                 "description": (
                     "Choisissez le projet (A2601, A2602, …). "
-                    "Un seul financement par projet : s'il existe déjà, l'enregistrement le met à jour."
+                    "Un seul financement par projet : s'il existe déjà, "
+                    "FP, CMT et Total se chargent automatiquement (Total issu du CPC si importé)."
                 ),
             },
         ),
-        ("Sources de financement", {
-            "fields": ("fonds_propres_fp", "credit_moyen_terme_cmt", "total_live"),
-        }),
+        (
+            "Sources de financement",
+            {
+                "fields": ("fonds_propres_fp", "credit_moyen_terme_cmt", "total_live"),
+                "description": (
+                    "FP et CMT sont indépendants du Total. "
+                    "Le Total investissement se charge depuis le financement enregistré "
+                    "(ligne IV du CPC Excel si disponible)."
+                ),
+            },
+        ),
         ("Historique", {"fields": ("created_at", "updated_at")}),
     )
 
@@ -518,8 +1049,8 @@ class StructureFinancementAdmin(ProjectArchiveRowMixin, SimpleSaveMixin, ModelAd
     def total_live(self, obj):
         value = obj.investissement_total if obj and obj.pk else 0
         return format_html(
-            '<span id="id_investissement_total_live">{}</span>',
-            f"{value:.2f}".replace(".", ","),
+            '<span id="id_investissement_total_live" class="js-investissement-total-live font-semibold text-lg">{}</span>',
+            f"{value:,.2f}".replace(",", " ").replace(".", ","),
         )
 
     def get_actions(self, request):
@@ -527,11 +1058,11 @@ class StructureFinancementAdmin(ProjectArchiveRowMixin, SimpleSaveMixin, ModelAd
 
     @admin.display(description="Code projet", ordering="project__code")
     def project_code(self, obj):
-        return obj.project.code
+        return self._fiche_link(obj.project, obj.project.code)
 
     @admin.display(description="Titre projet", ordering="project__titre")
     def project_titre(self, obj):
-        return obj.project.titre
+        return self._fiche_link(obj.project, obj.project.titre)
 
     @action(
         description="Modifier",
@@ -579,11 +1110,21 @@ class PlanningExecutionAdminForm(forms.ModelForm):
 
 
 @admin.register(PlanningExecution)
-class PlanningExecutionAdmin(ProjectArchiveRowMixin, SimpleSaveMixin, ModelAdmin):
+class PlanningExecutionAdmin(
+    AdminNotifyOnSaveMixin,
+    ProjectFicheListLinkMixin,
+    RebindInlinesToSavedParentMixin,
+    ProjectArchiveRowMixin,
+    SimpleSaveMixin,
+    ModelAdmin,
+):
     form = PlanningExecutionAdminForm
+    notify_label = "Planning d'exécution"
+    fiche_tab = "planning"
     actions = None
+    autocomplete_fields = ("project",)
     list_display = ("project_code", "project_titre", "phases_count", "updated_at")
-    list_display_links = ("project_code", "project_titre")
+    list_display_links = None
     list_per_page = 10
     show_full_result_count = False
     list_select_related = ("project",)
@@ -598,12 +1139,7 @@ class PlanningExecutionAdmin(ProjectArchiveRowMixin, SimpleSaveMixin, ModelAdmin
     change_form_show_cancel_button = True
 
     class Media:
-        css = {
-            "all": (
-                "projects/css/changelist_row.css",
-                "projects/css/planning_form.css",
-            )
-        }
+        js = ("projects/js/changelist_row_detail.js",)
 
     fieldsets = (
         (
@@ -653,11 +1189,11 @@ class PlanningExecutionAdmin(ProjectArchiveRowMixin, SimpleSaveMixin, ModelAdmin
 
     @admin.display(description="Code projet", ordering="project__code")
     def project_code(self, obj):
-        return obj.project.code
+        return self._fiche_link(obj.project, obj.project.code)
 
     @admin.display(description="Titre projet", ordering="project__titre")
     def project_titre(self, obj):
-        return obj.project.titre
+        return self._fiche_link(obj.project, obj.project.titre)
 
     @admin.display(description="PDFs")
     def phases_count(self, obj):
@@ -709,11 +1245,21 @@ class AnnexeDossierAdminForm(forms.ModelForm):
 
 
 @admin.register(AnnexeDossier)
-class AnnexeDossierAdmin(ProjectArchiveRowMixin, SimpleSaveMixin, ModelAdmin):
+class AnnexeDossierAdmin(
+    AdminNotifyOnSaveMixin,
+    ProjectFicheListLinkMixin,
+    RebindInlinesToSavedParentMixin,
+    ProjectArchiveRowMixin,
+    SimpleSaveMixin,
+    ModelAdmin,
+):
     form = AnnexeDossierAdminForm
+    notify_label = "Annexes"
+    fiche_tab = "annexes"
     actions = None
+    autocomplete_fields = ("project",)
     list_display = ("project_code", "project_titre", "docs_count", "updated_at")
-    list_display_links = ("project_code", "project_titre")
+    list_display_links = None
     list_per_page = 10
     show_full_result_count = False
     list_select_related = ("project",)
@@ -726,7 +1272,7 @@ class AnnexeDossierAdmin(ProjectArchiveRowMixin, SimpleSaveMixin, ModelAdmin):
     change_form_show_cancel_button = True
 
     class Media:
-        css = {"all": ("projects/css/changelist_row.css",)}
+        js = ("projects/js/changelist_row_detail.js",)
 
     fieldsets = (
         (
@@ -776,11 +1322,11 @@ class AnnexeDossierAdmin(ProjectArchiveRowMixin, SimpleSaveMixin, ModelAdmin):
 
     @admin.display(description="Code projet", ordering="project__code")
     def project_code(self, obj):
-        return obj.project.code
+        return self._fiche_link(obj.project, obj.project.code)
 
     @admin.display(description="Titre projet", ordering="project__titre")
     def project_titre(self, obj):
-        return obj.project.titre
+        return self._fiche_link(obj.project, obj.project.titre)
 
     @admin.display(description="PDFs")
     def docs_count(self, obj):
@@ -797,3 +1343,214 @@ class AnnexeDossierAdmin(ProjectArchiveRowMixin, SimpleSaveMixin, ModelAdmin):
         return redirect(
             reverse("admin:projects_annexedossier_change", args=[object_id])
         )
+
+
+def _project_one_to_one_form(model_cls):
+    """Admin form: one dossier per project (re-save updates the existing row)."""
+
+    class ProjectOneToOneAdminForm(forms.ModelForm):
+        class Meta:
+            model = model_cls
+            fields = "__all__"
+
+        def validate_unique(self):
+            exclude = self._get_validation_exclusions()
+            if not self.instance.pk:
+                exclude.add("project")
+            try:
+                self.instance.validate_unique(exclude=exclude)
+            except ValidationError as error:
+                self._update_errors(error)
+
+        def save(self, commit=True):
+            if not self.instance.pk:
+                existing = model_cls.objects.filter(
+                    project=self.cleaned_data["project"]
+                ).first()
+                if existing is not None:
+                    for name, value in self.cleaned_data.items():
+                        if name == "project":
+                            continue
+                        setattr(existing, name, value)
+                    self.instance = existing
+                    if commit:
+                        existing.save()
+                        self._save_m2m()
+                    else:
+                        self.save_m2m = self._save_m2m
+                    return existing
+            return super().save(commit=commit)
+
+    ProjectOneToOneAdminForm.__name__ = f"{model_cls.__name__}AdminForm"
+    return ProjectOneToOneAdminForm
+
+
+def _dossier_file_inline(document_model, plural_label):
+    """Tabular inline: optional file rows for a project dossier."""
+
+    class DossierFileAdminForm(forms.ModelForm):
+        class Meta:
+            model = document_model
+            fields = ("fichier",)
+
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.fields["fichier"].required = False
+
+        def has_changed(self):
+            if self.instance.pk:
+                return super().has_changed()
+            return bool(self.files.get(self.add_prefix("fichier")))
+
+    class DossierFileInline(TabularInline):
+        model = document_model
+        form = DossierFileAdminForm
+        extra = 1
+        fields = ("fichier",)
+        verbose_name = "Fichier"
+        verbose_name_plural = plural_label
+        tab = True
+
+    DossierFileAdminForm.__name__ = f"{document_model.__name__}AdminForm"
+    DossierFileInline.__name__ = f"{document_model.__name__}Inline"
+    return DossierFileInline
+
+
+class ProjectLinkedDossierAdmin(
+    AdminNotifyOnSaveMixin,
+    ProjectFicheListLinkMixin,
+    RebindInlinesToSavedParentMixin,
+    ProjectArchiveRowMixin,
+    SimpleSaveMixin,
+    ModelAdmin,
+):
+    """Shared admin for OneToOne project dossiers (approvisionnement, matériaux, inventaire)."""
+
+    actions = None
+    autocomplete_fields = ("project",)
+    list_display = ("project_code", "project_titre", "files_count", "updated_at")
+    list_display_links = None
+    list_per_page = 10
+    show_full_result_count = False
+    list_select_related = ("project",)
+    search_fields = ("project__code", "project__titre")
+    list_filter = ("project__is_archived",)
+    ordering = ("-project__code",)
+    actions_row = ["modifier_row", "voir_archive"]
+    actions_list = ["voir_archives"]
+    change_form_show_cancel_button = True
+    dossier_description = "Choisissez le projet, puis ajoutez les fichiers."
+
+    class Media:
+        js = ("projects/js/changelist_row_detail.js",)
+
+    def get_fieldsets(self, request, obj=None):
+        return (
+            (
+                "Projet",
+                {
+                    "fields": ("project",),
+                    "description": self.dossier_description,
+                },
+            ),
+        )
+
+    def get_readonly_fields(self, request, obj=None):
+        if obj is not None:
+            return ("project",)
+        return ()
+
+    def get_changeform_initial_data(self, request):
+        initial = super().get_changeform_initial_data(request)
+        project_id = request.GET.get("project")
+        if project_id and Project.objects.filter(pk=project_id).exists():
+            initial["project"] = project_id
+        return initial
+
+    def add_view(self, request, form_url="", extra_context=None):
+        if request.method == "GET":
+            project_id = request.GET.get("project")
+            if project_id:
+                existing = self.model.objects.filter(project_id=project_id).first()
+                if existing is not None:
+                    messages.info(
+                        request,
+                        f"Le projet a déjà une fiche — modification de {existing.project.code}.",
+                    )
+                    return redirect(
+                        reverse(
+                            f"admin:{self.opts.app_label}_{self.opts.model_name}_change",
+                            args=[existing.pk],
+                        )
+                    )
+        return super().add_view(request, form_url, extra_context)
+
+    def get_actions(self, request):
+        return {}
+
+    @admin.display(description="Code projet", ordering="project__code")
+    def project_code(self, obj):
+        return self._fiche_link(obj.project, obj.project.code)
+
+    @admin.display(description="Titre projet", ordering="project__titre")
+    def project_titre(self, obj):
+        return self._fiche_link(obj.project, obj.project.titre)
+
+    @admin.display(description="Fichiers")
+    def files_count(self, obj):
+        return obj.documents.count()
+
+    @action(
+        description="Modifier",
+        icon="edit",
+        variant=ActionVariant.PRIMARY,
+        url_path="modifier-row",
+        permissions=["change"],
+    )
+    def modifier_row(self, request, object_id):
+        return redirect(
+            reverse(
+                f"admin:{self.opts.app_label}_{self.opts.model_name}_change",
+                args=[object_id],
+            )
+        )
+
+
+@admin.register(PlanningApprovisionnement)
+class PlanningApprovisionnementAdmin(ProjectLinkedDossierAdmin):
+    form = _project_one_to_one_form(PlanningApprovisionnement)
+    notify_label = "Planning d'approvisionnement"
+    inlines = (
+        _dossier_file_inline(ApprovisionnementDocument, "Fichiers approvisionnement"),
+    )
+    dossier_description = (
+        "Choisissez le projet, puis ajoutez les fichiers d'approvisionnement."
+    )
+
+
+@admin.register(PlanningMateriel)
+class PlanningMaterielAdmin(ProjectLinkedDossierAdmin):
+    form = _project_one_to_one_form(PlanningMateriel)
+    notify_label = "Planning matériel"
+    inlines = (
+        _dossier_file_inline(MaterielDocument, "Fichiers planning matériel"),
+    )
+    dossier_description = (
+        "Choisissez le projet, puis ajoutez les fichiers du planning matériel."
+    )
+
+
+@admin.register(MateriauxDossier)
+class MateriauxDossierAdmin(ProjectLinkedDossierAdmin):
+    form = _project_one_to_one_form(MateriauxDossier)
+    notify_label = "Matériaux"
+    inlines = (_dossier_file_inline(MateriauxDocument, "Fichiers matériaux"),)
+    dossier_description = "Choisissez le projet, puis ajoutez les fichiers matériaux."
+
+
+@admin.register(InventaireDossier)
+class InventaireDossierAdmin(ProjectLinkedDossierAdmin):
+    notify_label = "Inventaire"
+    form = _project_one_to_one_form(InventaireDossier)
+    inlines = (_dossier_file_inline(InventaireDocument, "Fichiers inventaire"),)
+    dossier_description = "Choisissez le projet, puis ajoutez les fichiers d'inventaire."
