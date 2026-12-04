@@ -1,0 +1,20 @@
+{% load i18n admin_urls %}
+
+{% block object-tools-items %}
+    {% if show_history %}
+        {% url opts|admin_urlname:'history' original.pk|admin_urlquote as history_url %}
+        {% trans 'History' as title %}
+        {% add_preserved_filters history_url as link %}
+        {# Icon-only Historique — keeps the header compact next to detail actions. #}
+        <li class="border border-base-200 select-none rounded-default dark:border-base-700 hover:bg-base-500/8">
+            <a href="{{ link }}" class="cursor-pointer flex grow items-center justify-center px-2.5 py-2 text-left whitespace-nowrap" title="{{ title }}" aria-label="{{ title }}">
+                <span class="material-symbols-outlined">history</span>
+            </a>
+        </li>
+    {% endif %}
+
+    {% if has_absolute_url and show_view_on_site %}
+        {% trans 'View on site' as title %}
+        {% include "unfold/helpers/tab_action.html" with title=title link=absolute_url blank=1 icon="open_in_new" %}
+    {% endif %}
+{% endblock %}

@@ -65,6 +65,49 @@ class ProjectDocumentKind(models.TextChoices):
     ESPACE_VERT = "ESPACE_VERT", "Espace vert"
     STEP = "STEP", "STEP"
     FICHE_LOT_PARCELLE = "FICHE_LOT_PARCELLE", "Fiche lot / parcelle"
+    ASSAINISSEMENT = "ASSAINISSEMENT", "Assainissement"
+    ASSAINISSEMENT_EAUX_USEES = "ASSAINISSEMENT_EAUX_USEES", "Eaux usées"
+    ASSAINISSEMENT_EAUX_PLUVIALES = (
+        "ASSAINISSEMENT_EAUX_PLUVIALES",
+        "Eaux pluviales",
+    )
+
+    @classmethod
+    def grouped_choices(cls):
+        """Select options with Assainissement as an optgroup tree."""
+        flat = [
+            (cls.VOIRIE_VRD.value, cls.VOIRIE_VRD.label),
+            (cls.TELECOM_FIBRE.value, cls.TELECOM_FIBRE.label),
+            (cls.RESEAU_TELECOM.value, cls.RESEAU_TELECOM.label),
+            (cls.AMENAGEMENT_PAYSAGER.value, cls.AMENAGEMENT_PAYSAGER.label),
+            (cls.ESPACE_VERT.value, cls.ESPACE_VERT.label),
+            (cls.STEP.value, cls.STEP.label),
+            (cls.FICHE_LOT_PARCELLE.value, cls.FICHE_LOT_PARCELLE.label),
+        ]
+        assainissement = (
+            "Assainissement",
+            [
+                (cls.ASSAINISSEMENT.value, cls.ASSAINISSEMENT.label),
+                (cls.ASSAINISSEMENT_EAUX_USEES.value, cls.ASSAINISSEMENT_EAUX_USEES.label),
+                (
+                    cls.ASSAINISSEMENT_EAUX_PLUVIALES.value,
+                    cls.ASSAINISSEMENT_EAUX_PLUVIALES.label,
+                ),
+            ],
+        )
+        return [*flat, assainissement]
+
+    @classmethod
+    def tree_label(cls, value: str) -> str:
+        """Human label with Assainissement parent when needed (fiche / exports)."""
+        if value == cls.ASSAINISSEMENT_EAUX_USEES:
+            return "Assainissement › Eaux usées"
+        if value == cls.ASSAINISSEMENT_EAUX_PLUVIALES:
+            return "Assainissement › Eaux pluviales"
+        try:
+            return cls(value).label
+        except ValueError:
+            return value
 
 
 # kind of a planning phase
@@ -377,8 +420,11 @@ class ProjectDocument(TimeStampedModel):
         verbose_name_plural = "Documents techniques"
         ordering = ["kind", "-created_at"]
 
+    def get_kind_tree_display(self) -> str:
+        return ProjectDocumentKind.tree_label(self.kind)
+
     def __str__(self) -> str:
-        return f"{self.get_kind_display()} — {self.project.code}"
+        return self.get_kind_tree_display()
 
 
 # model of a project image
@@ -585,14 +631,14 @@ class AnnexeDocument(TimeStampedModel):
     )
     fichier = models.FileField(
         upload_to="annexes/%Y/%m/",
-        validators=file_validators(PDF_EXTENSIONS),
-        verbose_name="PDF",
-        help_text="PDF uniquement",
+        validators=file_validators(DOCUMENT_EXTENSIONS),
+        verbose_name="Fichier",
+        help_text="PDF, image (JPG, PNG), Word (DOC, DOCX) ou AutoCAD (DWG)",
     )
 
     class Meta:
-        verbose_name = "Pièce jointe (PDF)"
-        verbose_name_plural = "Pièces jointes (PDF)"
+        verbose_name = "Pièce jointe"
+        verbose_name_plural = "Pièces jointes"
         ordering = ["kind", "-created_at"]
 
     def __str__(self) -> str:

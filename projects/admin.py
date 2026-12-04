@@ -1,12 +1,14 @@
 from django import forms
 from django.contrib import admin, messages
 from django.core.exceptions import ValidationError
+from django.db.models import Q
 from django.shortcuts import redirect
 from django.urls import reverse
 from django.utils.html import format_html
 from unfold.admin import ModelAdmin, StackedInline, TabularInline
 from unfold.decorators import action
 from unfold.enums import ActionVariant
+from unfold.widgets import UnfoldBooleanSwitchWidget
 
 from .models import (
     AnnexeDocument,
@@ -30,6 +32,21 @@ from .models import (
     StructureFinancement,
     TerrainMere,
 )
+
+
+class FirstLetterSearchMixin:
+    """Changelist search: match only the first typed letter at the start of fields."""
+
+    def get_search_results(self, request, queryset, search_term):
+        term = (search_term or "").strip()
+        if not term:
+            return queryset, False
+        letter = term[0]
+        query = Q()
+        for field in self.get_search_fields(request):
+            name = field.lstrip("^@=")
+            query |= Q(**{f"{name}__istartswith": letter})
+        return queryset.filter(query).distinct(), False
 
 
 class AdminNotifyOnSaveMixin:
@@ -359,6 +376,12 @@ class ProjectDocumentAdminForm(OptionalInlineFieldsMixin, forms.ModelForm):
         model = ProjectDocument
         fields = ("kind", "fichier")
 
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if "kind" in self.fields:
+            # Tree in the select: Assainissement ▸ Assainissement / Eaux usées / Eaux pluviales
+            self.fields["kind"].choices = ProjectDocument.Kind.grouped_choices()
+
     def has_changed(self):
         # Extra row with only the default "kind" select must not count as filled
         # (otherwise Django requires fichier and blocks Enregistrer).
@@ -384,6 +407,8 @@ class ProjectDocumentInline(TabularInline):
     # One empty row for UX; has_changed() ignores it until a file is chosen.
     extra = 1
     tab = True
+    # Kind is already in the row select — hide redundant "Assainissement — A2606" titles.
+    show_title = False
     fields = ("kind", "fichier")
     verbose_name = "Document technique"
     verbose_name_plural = "Documents techniques"
@@ -576,13 +601,19 @@ class AnnexeDocumentInline(TabularInline):
     form = AnnexeDocumentAdminForm
     extra = 1
     fields = ("kind", "fichier")
-    verbose_name = "PDF"
-    verbose_name_plural = "Pièces jointes (PDF)"
+    verbose_name = "Pièce jointe"
+    verbose_name_plural = "Pièces jointes"
     tab = True
 
 
+class ArchiveYesNoToggleWidget(UnfoldBooleanSwitchWidget):
+    """Archivé: switch with explicit Non / Oui labels."""
+
+    template_name = "admin/widgets/archive_yes_no_toggle.html"
+
+
 @admin.register(Project)
-class ProjectAdmin(SimpleSaveMixin, ModelAdmin):
+class ProjectAdmin(FirstLetterSearchMixin, SimpleSaveMixin, ModelAdmin):
     # No bulk checkboxes on the changelist.
     actions = None
     change_list_template = "admin/projects/project/change_list.html"
@@ -598,12 +629,11 @@ class ProjectAdmin(SimpleSaveMixin, ModelAdmin):
     list_per_page = 10
     show_full_result_count = False
     list_select_related = ("created_by", "updated_by")
-    search_fields = ("code", "titre", "prefecture", "commune")
+    search_fields = ("^code", "^titre")
     list_filter = ("statut_actuel", "is_archived", "prefecture", "commune", "created_by")
     ordering = ("-code",)
     readonly_fields = (
         "code_display",
-        "is_archived",
         "created_at",
         "updated_at",
         "created_by",
@@ -617,7 +647,8 @@ class ProjectAdmin(SimpleSaveMixin, ModelAdmin):
         ProjectImageInline,
         StructureFinancementInline,
     )
-    actions_detail = ["voir_fiche", "modifier", "modifier_financement", "modifier_planning"]
+    # Skip "modifier" on the change form itself — it only crowded the header.
+    actions_detail = ["voir_fiche", "modifier_financement", "modifier_planning"]
     actions_list = ["voir_archives"]
     # Three-dot row menu: Fiche + Modifier + Voir archive
     actions_row = ["voir_fiche", "modifier", "voir_archive"]
@@ -643,6 +674,16 @@ class ProjectAdmin(SimpleSaveMixin, ModelAdmin):
             },
         ),
     )
+
+    def has_delete_permission(self, request, obj=None):
+        # Only Super Admin may delete a project (not Utilisateur).
+        return bool(getattr(request.user, "is_superuser", False))
+
+    def formfield_for_dbfield(self, db_field, request, **kwargs):
+        formfield = super().formfield_for_dbfield(db_field, request, **kwargs)
+        if db_field.name == "is_archived" and formfield is not None:
+            formfield.widget = ArchiveYesNoToggleWidget()
+        return formfield
 
     def changelist_view(self, request, extra_context=None):
         # Mark changelist so get_queryset can hide archived rows by default.
@@ -736,7 +777,7 @@ class ProjectAdmin(SimpleSaveMixin, ModelAdmin):
         return {}
 
     @action(
-        description="Voir la fiche",
+        description="Fiche",
         icon="visibility",
         variant=ActionVariant.PRIMARY,
         url_path="voir-fiche",
@@ -791,7 +832,7 @@ class ProjectAdmin(SimpleSaveMixin, ModelAdmin):
         )
 
     @action(
-        description="Modifier le financement",
+        description="Financement",
         icon="payments",
         variant=ActionVariant.PRIMARY,
         url_path="modifier-financement",
@@ -809,7 +850,7 @@ class ProjectAdmin(SimpleSaveMixin, ModelAdmin):
         )
 
     @action(
-        description="Modifier le planning",
+        description="Planning",
         icon="calendar_month",
         variant=ActionVariant.PRIMARY,
         url_path="modifier-planning",
@@ -944,6 +985,7 @@ class StructureFinancementAdminForm(forms.ModelForm):
 
 @admin.register(StructureFinancement)
 class StructureFinancementAdmin(
+    FirstLetterSearchMixin,
     AdminNotifyOnSaveMixin,
     ProjectFicheListLinkMixin,
     RebindInlinesToSavedParentMixin,
@@ -968,7 +1010,7 @@ class StructureFinancementAdmin(
     list_per_page = 10
     show_full_result_count = False
     list_select_related = ("project",)
-    search_fields = ("project__code", "project__titre")
+    search_fields = ("^project__code", "^project__titre")
     list_filter = ("project__is_archived",)
     ordering = ("-project__code",)
     readonly_fields = ("total_live", "created_at", "updated_at")
@@ -1111,6 +1153,7 @@ class PlanningExecutionAdminForm(forms.ModelForm):
 
 @admin.register(PlanningExecution)
 class PlanningExecutionAdmin(
+    FirstLetterSearchMixin,
     AdminNotifyOnSaveMixin,
     ProjectFicheListLinkMixin,
     RebindInlinesToSavedParentMixin,
@@ -1128,7 +1171,7 @@ class PlanningExecutionAdmin(
     list_per_page = 10
     show_full_result_count = False
     list_select_related = ("project",)
-    search_fields = ("project__code", "project__titre")
+    search_fields = ("^project__code", "^project__titre")
     list_filter = ("project__is_archived",)
     ordering = ("-project__code",)
     readonly_fields = ()
@@ -1246,6 +1289,7 @@ class AnnexeDossierAdminForm(forms.ModelForm):
 
 @admin.register(AnnexeDossier)
 class AnnexeDossierAdmin(
+    FirstLetterSearchMixin,
     AdminNotifyOnSaveMixin,
     ProjectFicheListLinkMixin,
     RebindInlinesToSavedParentMixin,
@@ -1263,7 +1307,7 @@ class AnnexeDossierAdmin(
     list_per_page = 10
     show_full_result_count = False
     list_select_related = ("project",)
-    search_fields = ("project__code", "project__titre")
+    search_fields = ("^project__code", "^project__titre")
     list_filter = ("project__is_archived",)
     ordering = ("-project__code",)
     inlines = (AnnexeDocumentInline,)
@@ -1280,8 +1324,9 @@ class AnnexeDossierAdmin(
             {
                 "fields": ("project",),
                 "description": (
-                    "Choisissez le projet, puis ajoutez les pièces jointes PDF "
-                    "(certificat ANCFCC, plans, attestations, cahier des charges)."
+                    "Choisissez le projet, puis ajoutez les pièces jointes "
+                    "(PDF, image, Word ou DWG — certificat ANCFCC, plans, "
+                    "attestations, cahier des charges)."
                 ),
             },
         ),
@@ -1328,7 +1373,7 @@ class AnnexeDossierAdmin(
     def project_titre(self, obj):
         return self._fiche_link(obj.project, obj.project.titre)
 
-    @admin.display(description="PDFs")
+    @admin.display(description="Fichiers")
     def docs_count(self, obj):
         return obj.documents.count()
 
@@ -1417,6 +1462,7 @@ def _dossier_file_inline(document_model, plural_label):
 
 
 class ProjectLinkedDossierAdmin(
+    FirstLetterSearchMixin,
     AdminNotifyOnSaveMixin,
     ProjectFicheListLinkMixin,
     RebindInlinesToSavedParentMixin,
@@ -1433,7 +1479,7 @@ class ProjectLinkedDossierAdmin(
     list_per_page = 10
     show_full_result_count = False
     list_select_related = ("project",)
-    search_fields = ("project__code", "project__titre")
+    search_fields = ("^project__code", "^project__titre")
     list_filter = ("project__is_archived",)
     ordering = ("-project__code",)
     actions_row = ["modifier_row", "voir_archive"]

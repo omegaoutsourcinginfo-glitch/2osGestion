@@ -162,6 +162,7 @@ class ProjectFiche(TypedDict):
     planning_edit_url: str
     maps_url: str | None
     edit_url: str
+    delete_url: str
     list_url: str
     crm_url: str
     active_tab: str
@@ -212,7 +213,7 @@ def _project_images(project: Project) -> list[ProjectImage]:
 
 
 def _project_document_label(document: ProjectDocument) -> str:
-    return document.get_kind_display()
+    return document.get_kind_tree_display()
 
 
 def _planning_document_label(document: PlanningDocument) -> str:
@@ -437,6 +438,7 @@ class ProjectViewSet:
             "planning_edit_url": self.planning_edit_link(project),
             "maps_url": self.google_maps_link(project),
             "edit_url": reverse("admin:projects_project_change", args=[project.pk]),
+            "delete_url": reverse("admin:projects_project_delete", args=[project.pk]),
             "list_url": reverse("admin:index"),
             "crm_url": f"{reverse('admin:index')}?projet={project.code}",
             "active_tab": "general",
@@ -653,10 +655,11 @@ class ProjectViewSet:
         return fp, cmt
 
     def search(self, q: str = "") -> list[SearchResult]:
-        """Project-only search (dashboard recent filter) — first letter(s) of code/title."""
+        """Project-only search (dashboard recent filter) — first letter of code/title."""
         projects = Project.objects.filter(is_archived=False).order_by("-code")
-        if q:
-            projects = projects.filter(_prefix_q(q, "titre", "code"))
+        letter = _first_letter(q)
+        if letter:
+            projects = projects.filter(_prefix_q(letter, "titre", "code"))
 
         results: list[SearchResult] = []
         for project in projects[:12]:
@@ -673,11 +676,20 @@ class ProjectViewSet:
         return results
 
 
+def _first_letter(q: str) -> str:
+    """Keep only the first typed character for search matching."""
+    q = (q or "").strip()
+    return q[:1] if q else ""
+
+
 def _prefix_q(q: str, *fields: str) -> Q:
-    """Match only from the start (first letter / prefix) of the given fields."""
+    """Match only the first letter at the start of the given fields."""
+    letter = _first_letter(q)
     query = Q()
+    if not letter:
+        return query
     for field in fields:
-        query |= Q(**{f"{field}__istartswith": q})
+        query |= Q(**{f"{field}__istartswith": letter})
     return query
 
 
@@ -688,9 +700,9 @@ def _related_prefix_q(q: str) -> Q:
 def global_admin_search(q: str = "", per_kind: int = 8) -> list[SearchResult]:
     """Search Projets + Planning financier + Planning d'exécution + Annexes.
 
-    Matches from the first letter of the code/title only (prefix / startswith).
+    Uses only the first typed letter against the start of code/title.
     """
-    q = (q or "").strip()
+    q = _first_letter(q)
     if not q:
         return []
 
@@ -855,11 +867,24 @@ def project_detail(request: HttpRequest, code: str) -> HttpResponse:
 @staff_member_required
 def project_search_autocomplete(request: HttpRequest) -> HttpResponse:
     q = (request.GET.get("q") or "").strip()
-    results = global_admin_search(q) if q else []
+    target_id = (request.GET.get("target_id") or "search-autocomplete-results").strip()
+    # Only allow known result host ids (sidebar vs changelist).
+    if target_id not in {
+        "search-autocomplete-results",
+        "changelist-autocomplete-results",
+    }:
+        target_id = "search-autocomplete-results"
+    if not q:
+        # Empty query → hide dropdown (no “Aucun résultat” noise on focus).
+        return HttpResponse(
+            f'<div id="{target_id}" hidden></div>',
+            content_type="text/html",
+        )
+    results = global_admin_search(q)
     return render(
         request,
         "projects/partials/search_autocomplete_results.html",
-        {"results": results, "q": q},
+        {"results": results, "q": q, "target_id": target_id},
     )
 
 

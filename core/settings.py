@@ -411,6 +411,8 @@ DEFAULT_FROM_EMAIL = env(
     default=_email_user
     or f"noreply@{COMPANY_NAME.lower().replace(' ', '')}.local",
 )
+# Absolute site URL used in branded HTML e-mails (login / fiche links).
+EMAIL_BASE_URL = env("EMAIL_BASE_URL", default="http://127.0.0.1:8000").rstrip("/")
 # Project create/edit alerts — same admin as EMAIL_HOST_USER by default.
 # Override with PROJECT_NOTIFY_EMAILS=a@x.com,b@y.com if needed.
 _project_notify = env("PROJECT_NOTIFY_EMAILS", default="").strip()

@@ -1,0 +1,6 @@
+{% load i18n %}
+<span class="archive-toggle inline-flex items-center gap-2" data-archive-toggle>
+  <span class="archive-toggle-no text-xs font-bold uppercase tracking-wide text-base-500" aria-hidden="true">Non</span>
+  {% include "django/forms/widgets/input.html" %}
+  <span class="archive-toggle-oui text-xs font-bold uppercase tracking-wide text-base-500" aria-hidden="true">Oui</span>
+</span>

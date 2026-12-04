@@ -1,4 +1,4 @@
-<ul class="search-autocomplete-list" id="search-autocomplete-results" role="listbox">
+<ul class="search-autocomplete-list" id="{{ target_id|default:'search-autocomplete-results' }}" role="listbox">
   {% for item in results %}
   <li role="option">
     <a

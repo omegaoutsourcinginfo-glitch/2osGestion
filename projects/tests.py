@@ -497,7 +497,7 @@ class ProjectAdminTests(TestCase):
         project = Project.objects.create(**FIELDS)
         response = self.client.get("/admin/projects/project/")
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "Voir la fiche")
+        self.assertContains(response, "Fiche")
         self.assertContains(response, "Modifier")
         self.assertContains(response, "Archiver")
         self.assertContains(response, f"/admin/projects/project/{project.pk}/voir-fiche/")
@@ -576,7 +576,7 @@ class ProjectAdminTests(TestCase):
         project = Project.objects.create(**FIELDS)
         financement = StructureFinancement.objects.create(project=project)
         response = self.client.get(f"/admin/projects/project/{project.pk}/change/")
-        self.assertContains(response, "Modifier le financement")
+        self.assertContains(response, "Financement")
 
         response = self.client.get(
             f"/admin/projects/project/{project.pk}/modifier-financement/"
@@ -642,7 +642,7 @@ class ProjectAdminTests(TestCase):
         self.assertContains(response, "app.css")
         self.assertContains(response, project.code)
         self.assertContains(response, project.titre)
-        self.assertContains(response, "Voir la fiche")
+        self.assertContains(response, "Fiche")
         self.assertContains(response, "Modifier")
         self.assertNotContains(response, "Created at")
         self.assertNotContains(response, "FicheModifier")
@@ -688,13 +688,43 @@ class ProjectAdminTests(TestCase):
         self.assertContains(detail, "Financement")
         self.assertContains(detail, "pi-desc-box")
         self.assertContains(detail, "project-info")
-        self.assertContains(detail, "is-full")
         self.assertContains(detail, "data-pi-tabs")
         self.assertContains(detail, 'data-tab="general"')
         self.assertContains(detail, 'hx-get="/projets/')
         self.assertContains(detail, 'hx-target="#pi-tab-content"')
         self.assertContains(detail, 'hx-get="/projets/dashboard/"')
         self.assertContains(detail, "Retour")
+        self.assertContains(detail, "Supprimer")
+        self.assertContains(detail, f"/admin/projects/project/{project.pk}/delete/")
+
+        # Utilisateur (non Super Admin) must not see / use project delete.
+        User = get_user_model()
+        staff = User.objects.create_user(
+            email="utilisateur-delete-test@demo.2os.local",
+            password="pass",
+            first_name="U",
+            last_name="Tilisateur",
+            phone="+212699001122",
+            kind=User.UserKind.USER,
+        )
+        from users.services import apply_role_access
+
+        apply_role_access(staff)
+        staff.save()
+        self.client.force_login(staff)
+        detail_user = self.client.get(f"/admin/?projet={project.code}")
+        self.assertEqual(detail_user.status_code, 200)
+        self.assertNotContains(detail_user, "Supprimer")
+        self.assertNotContains(
+            detail_user, f"/admin/projects/project/{project.pk}/delete/"
+        )
+        delete_page = self.client.get(
+            f"/admin/projects/project/{project.pk}/delete/"
+        )
+        self.assertIn(delete_page.status_code, (403, 302))
+
+        # Restore superuser for the remaining staff-only checks below.
+        self.client.force_login(get_user_model().objects.get(email="a@a.ma"))
 
         home = self.client.get("/projets/dashboard/")
         self.assertEqual(home.status_code, 200)
