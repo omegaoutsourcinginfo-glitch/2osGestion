@@ -134,3 +134,14 @@ def script_inline_delete_confirm(request):
         + "?v="
         + _v("js/inline_delete_confirm.js")
     )
+
+
+def script_plan_autocad_delete_dialog(request):
+    """Changelist delete dialog for Plans AutoCAD (same pattern as users)."""
+    if _is_login(request):
+        return ""
+    return (
+        static("projects/js/plan_autocad_delete_dialog.js")
+        + "?v="
+        + _v("js/plan_autocad_delete_dialog.js")
+    )

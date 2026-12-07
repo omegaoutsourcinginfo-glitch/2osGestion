@@ -235,4 +235,10 @@
     {% include "projects/partials/annexes_sheet.html" %}
   </div>
 </section>
+{% elif tab == "autocad" %}
+<section class="pi-panel is-active" id="autocad" data-panel="autocad" role="tabpanel">
+  <div class="pi-card pi-card-annexes">
+    {% include "projects/partials/autocad_sheet.html" %}
+  </div>
+</section>
 {% endif %}

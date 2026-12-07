@@ -11,6 +11,7 @@ IMAGE_EXTENSIONS = ["jpg", "jpeg", "png", "webp", "gif"]
 PDF_EXTENSIONS = ["pdf"]
 XLSX_EXTENSIONS = ["xlsx"]
 DOSSIER_FILE_EXTENSIONS = ["pdf", "jpg", "jpeg", "png", "doc", "docx", "xlsx", "xls"]
+DWG_EXTENSIONS = ["dwg"]
 
 
 class TimeStampedModel(models.Model):
@@ -807,3 +808,45 @@ class InventaireDocument(TimeStampedModel):
 
     def __str__(self) -> str:
         return f"Fichier inventaire ({self.dossier.project.code})"
+
+
+# Plans AutoCAD (.dwg) par projet
+class PlanAutocadDossier(TimeStampedModel):
+    project = models.OneToOneField(
+        Project,
+        on_delete=models.CASCADE,
+        related_name="plan_autocad_dossier",
+        verbose_name="Projet",
+    )
+    documents: models.QuerySet["PlanAutocadDocument"]
+
+    class Meta:
+        verbose_name = "Plan AutoCAD"
+        verbose_name_plural = "Plans AutoCAD"
+
+    def __str__(self) -> str:
+        return f"Plans AutoCAD ({self.project.code})"
+
+
+class PlanAutocadDocument(TimeStampedModel):
+    dossier = models.ForeignKey(
+        PlanAutocadDossier,
+        on_delete=models.CASCADE,
+        related_name="documents",
+        verbose_name="Dossier plans AutoCAD",
+    )
+    fichier = models.FileField(
+        upload_to="plans_autocad/%Y/%m/",
+        validators=file_validators(DWG_EXTENSIONS),
+        verbose_name="Fichier DWG",
+        help_text="Fichier AutoCAD (.dwg) uniquement",
+    )
+
+    class Meta:
+        verbose_name = "Plan AutoCAD"
+        verbose_name_plural = "Plans AutoCAD"
+        ordering = ["-created_at"]
+
+    def __str__(self) -> str:
+        name = (getattr(self.fichier, "name", "") or "").rsplit("/", 1)[-1]
+        return f"{name or 'Plan DWG'} — {self.dossier.project.code}"

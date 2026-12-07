@@ -225,6 +225,7 @@ UNFOLD = {
         "projects.admin_assets.script_user_form_prefixes",
         "projects.admin_assets.script_user_add_dialog",
         "projects.admin_assets.script_inline_delete_confirm",
+        "projects.admin_assets.script_plan_autocad_delete_dialog",
     ],
     # Primary blue for actions only; Unfold keeps default neutral base.
     "COLORS": {
@@ -358,6 +359,16 @@ UNFOLD = {
                         ),
                         "permission": lambda request: request.user.has_perm(
                             "projects.view_annexedossier"
+                        ),
+                    },
+                    {
+                        "title": _("Plans AutoCAD"),
+                        "icon": "architecture",
+                        "link": reverse_lazy(
+                            "admin:projects_planautocaddossier_changelist"
+                        ),
+                        "permission": lambda request: request.user.has_perm(
+                            "projects.view_planautocaddossier"
                         ),
                     },
                 ],

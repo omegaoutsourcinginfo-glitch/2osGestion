@@ -42,5 +42,10 @@ urlpatterns = [
         views.project_tab,
         name="project_tab",
     ),
+    path(
+        "<str:code>/autocad/<int:pk>/delete/",
+        views.autocad_document_delete,
+        name="autocad_document_delete",
+    ),
     path("<str:code>/", views.project_detail, name="project_detail"),
 ]

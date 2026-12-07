@@ -1,0 +1,51 @@
+<div class="annexes-sheet">
+  <header class="annexes-head">
+    <div>
+      <h3 class="annexes-title">Plans AutoCAD (.dwg)</h3>
+      {% if autocad_docs %}
+      <p class="muted" style="margin:0.35rem 0 0;">{{ autocad_docs|length }} fichier{{ autocad_docs|length|pluralize }}</p>
+      {% endif %}
+    </div>
+    {% if autocad_edit_url %}
+    <a class="annexes-add-btn" href="{{ autocad_edit_url }}" data-spa-full="1">+ Ajouter des plans</a>
+    {% endif %}
+  </header>
+
+  <div class="annexes-body">
+    {% if autocad_docs %}
+    <ul class="pi-docs">
+      {% for doc in autocad_docs %}
+      <li class="pi-doc-item-with-actions" style="display:flex;align-items:center;gap:0.5rem;">
+        <div style="flex:1;min-width:0;">
+          {% include "projects/partials/doc_file_row.html" %}
+        </div>
+        {% if doc.delete_url %}
+        <form
+          method="post"
+          action="{{ doc.delete_url }}"
+          style="margin:0;flex:none;"
+          hx-post="{{ doc.delete_url }}"
+          hx-target="#pi-tab-content"
+          hx-swap="innerHTML"
+          onsubmit="return confirm('Supprimer ce plan AutoCAD ?');"
+        >
+          {% csrf_token %}
+          <button
+            type="submit"
+            class="pi-icon-btn"
+            title="Supprimer"
+            aria-label="Supprimer"
+            style="color:#dc2626;background:transparent;border:0;cursor:pointer;padding:0.35rem;"
+          >
+            <span class="material-symbols-outlined">delete</span>
+          </button>
+        </form>
+        {% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="muted">Aucun plan AutoCAD pour ce projet.</p>
+    {% endif %}
+  </div>
+</div>

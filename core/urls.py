@@ -27,6 +27,11 @@ urlpatterns = [
         lambda request: redirect("admin:projects_annexedossier_changelist"),
         name="admin_annexes",
     ),
+    path(
+        "admin/plans-autocad/",
+        lambda request: redirect("admin:projects_planautocaddossier_changelist"),
+        name="admin_plans_autocad",
+    ),
     path("admin/", admin.site.urls),
     path("projets/", include("projects.urls")),
     # Staff-only media (never public static mount).

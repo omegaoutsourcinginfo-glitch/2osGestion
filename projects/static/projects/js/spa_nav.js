@@ -134,6 +134,10 @@
     if (href.charAt(0) === "#") {
       return true;
     }
+    // Force a full browser navigation (file upload / change forms).
+    if (link.getAttribute("data-spa-full") === "1") {
+      return true;
+    }
     if (link.getAttribute("target") === "_blank") {
       return true;
     }
@@ -727,9 +731,10 @@
       window.location.href = url;
       return;
     }
-    // Change-form pages need django.jQuery + Select2 from form.media.
-    // Those scripts are not on the dashboard — SPA swap leaves Intervenants empty.
-    if (isChangeFormPath(url) && !hasDjangoAutocomplete()) {
+    // Always full-load add/change forms: they need form.media (Select2, file
+    // multi-upload JS). SPA swap leaves a stuck "loading" state and breaks
+    // multipart uploads (Plans AutoCAD, Annexes, …).
+    if (isChangeFormPath(url)) {
       window.location.href = url;
       return;
     }

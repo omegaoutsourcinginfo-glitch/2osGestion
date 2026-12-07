@@ -22,6 +22,8 @@ from .models import (
     Autorisation,
     FinancementDocument,
     Intervenant,
+    PlanAutocadDocument,
+    PlanAutocadDossier,
     PlanningDocument,
     PlanningExecution,
     ProgrammeTechnique,
@@ -58,6 +60,8 @@ class FileInfo(TypedDict, total=False):
     uploaded_at: datetime | None
     phase: str
     _kind: str
+    id: int
+    delete_url: str
 
 
 class AnnexeRow(TypedDict):
@@ -102,6 +106,7 @@ SEARCH_KIND_LABELS: dict[str, str] = {
     "financement": "Planning financier",
     "planning": "Planning d'exécution",
     "annexe": "Annexes",
+    "autocad": "Plans AutoCAD",
 }
 
 
@@ -133,6 +138,7 @@ PI_TABS: list[tuple[str, str]] = [
     ("planning", "Planning"),
     ("fichiers", "Fichiers"),
     ("annexes", "Annexes"),
+    ("autocad", "Plans AutoCAD"),
 ]
 
 VALID_TABS: set[str] = {tab_id for tab_id, _label in PI_TABS}
@@ -159,6 +165,9 @@ class ProjectFiche(TypedDict):
     annexes_has_docs: bool
     annexes_progress: AnnexeProgress
     annexes_edit_url: str
+    autocad_docs: list[FileInfo]
+    autocad_has_docs: bool
+    autocad_edit_url: str
     planning_edit_url: str
     maps_url: str | None
     edit_url: str
@@ -206,6 +215,23 @@ def _planning_documents(planning: PlanningExecution) -> list[PlanningDocument]:
 
 def _annexe_documents(dossier: AnnexeDossier) -> list[AnnexeDocument]:
     return _typed_list(dossier.documents.all(), AnnexeDocument)
+
+
+def _autocad_documents(dossier: PlanAutocadDossier) -> list[PlanAutocadDocument]:
+    return _typed_list(dossier.documents.all(), PlanAutocadDocument)
+
+
+def _autocad_document_label(document: PlanAutocadDocument) -> str:
+    name = (getattr(document.fichier, "name", "") or "").rsplit("/", 1)[-1]
+    return name or "Plan AutoCAD (.dwg)"
+
+
+def _add_autocad_meta(info: FileInfo, document: PlanAutocadDocument) -> None:
+    info["id"] = document.pk
+    info["delete_url"] = reverse(
+        "projects:autocad_document_delete",
+        args=[document.dossier.project.code, document.pk],
+    )
 
 
 def _project_images(project: Project) -> list[ProjectImage]:
@@ -373,6 +399,10 @@ class ProjectViewSet:
                 "annexe_dossier__documents",
                 queryset=AnnexeDocument.objects.order_by("kind", "-created_at"),
             ),
+            Prefetch(
+                "plan_autocad_dossier__documents",
+                queryset=PlanAutocadDocument.objects.order_by("-created_at"),
+            ),
         )
 
     def get_object(self, code: str) -> Project | None:
@@ -414,6 +444,8 @@ class ProjectViewSet:
                 annexes_has_docs = True
                 break
 
+        autocad_docs = self.autocad_documents(project)
+
         return {
             "project": project,
             "terrain": self._get_terrain(project),
@@ -435,6 +467,9 @@ class ProjectViewSet:
             "annexes_has_docs": annexes_has_docs,
             "annexes_progress": self.annexe_progress(annexe_rows),
             "annexes_edit_url": self.annexe_edit_link(project),
+            "autocad_docs": autocad_docs,
+            "autocad_has_docs": len(autocad_docs) > 0,
+            "autocad_edit_url": self.autocad_edit_link(project),
             "planning_edit_url": self.planning_edit_link(project),
             "maps_url": self.google_maps_link(project),
             "edit_url": reverse("admin:projects_project_change", args=[project.pk]),
@@ -462,6 +497,9 @@ class ProjectViewSet:
 
     def _get_annexe_dossier(self, project: Project) -> AnnexeDossier | None:
         return FileHelper.get_related(project, "annexe_dossier", AnnexeDossier)
+
+    def _get_autocad_dossier(self, project: Project) -> PlanAutocadDossier | None:
+        return FileHelper.get_related(project, "plan_autocad_dossier", PlanAutocadDossier)
 
     def documents(self, project: Project) -> list[FileInfo]:
         documents: list[FileInfo] = []
@@ -500,7 +538,33 @@ class ProjectViewSet:
         for row in self.annexe_rows(project):
             documents += row["docs"]
 
+        documents += self.autocad_documents(project)
+
         return documents
+
+    def autocad_documents(self, project: Project) -> list[FileInfo]:
+        dossier = self._get_autocad_dossier(project)
+        if dossier is None:
+            return []
+        return FileHelper.list_uploaded_files(
+            document_list=_autocad_documents(dossier),
+            group="Plans AutoCAD",
+            get_label=_autocad_document_label,
+            add_extra=_add_autocad_meta,
+        )
+
+    def autocad_edit_link(self, project: Project) -> str:
+        dossier = self._get_autocad_dossier(project)
+        if dossier is not None:
+            return (
+                reverse(
+                    "admin:projects_planautocaddossier_change",
+                    args=[dossier.pk],
+                )
+                + "#documents"
+            )
+        add_url = reverse("admin:projects_planautocaddossier_add")
+        return f"{add_url}?project={project.pk}#documents"
 
     def annexe_rows(self, project: Project) -> list[AnnexeRow]:
         dossier = self._get_annexe_dossier(project)
@@ -1057,3 +1121,38 @@ def project_tab(request: HttpRequest, code: str, tab: str) -> HttpResponse:
         "projects/partials/project_tab_content.html",
         {**fiche, "tab": tab},
     )
+
+
+@staff_member_required
+@require_POST
+def autocad_document_delete(
+    request: HttpRequest, code: str, pk: int
+) -> HttpResponse:
+    """Delete one AutoCAD plan from the project fiche."""
+    if not request.user.has_perm("projects.delete_planautocaddocument"):
+        return HttpResponseBadRequest("Permission refusée")
+
+    project_view = ProjectViewSet()
+    project = project_view.get_object(code)
+    if project is None:
+        return HttpResponseBadRequest("Projet introuvable")
+
+    doc = get_object_or_404(
+        PlanAutocadDocument,
+        pk=pk,
+        dossier__project=project,
+    )
+    if doc.fichier:
+        doc.fichier.delete(save=False)
+    doc.delete()
+
+    # HTMX tab refresh when requested from the fiche.
+    if request.headers.get("HX-Request"):
+        fiche = _with_active_tab(project_view.retrieve(project), "autocad")
+        return render(
+            request,
+            "projects/partials/project_tab_content.html",
+            {**fiche, "tab": "autocad"},
+        )
+
+    return redirect(f"{project.get_absolute_url()}#autocad")
