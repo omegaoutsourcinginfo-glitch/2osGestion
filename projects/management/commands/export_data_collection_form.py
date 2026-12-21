@@ -122,7 +122,7 @@ def build_document():
     intro = doc.add_paragraph()
     intro.alignment = WD_ALIGN_PARAGRAPH.CENTER
     r = intro.add_run(
-        "À remplir par le collègue — une fiche = un projet.\n"
+        "À remplir par l'équipe génie civil — une fiche = un projet.\n"
         "Remplir les champs ci-dessous et renvoyer ce fichier Word.\n"
         "Joindre aussi les fichiers (PDF, photos, plans…) avec le même e-mail / dossier."
     )
@@ -210,6 +210,10 @@ def build_document():
         "Espace vert",
         "STEP",
         "Fiche lot / parcelle",
+        "Assainissement",
+        "    └ Assainissement",
+        "    └ Eaux usées",
+        "    └ Eaux pluviales",
     ]:
         row = doc.add_paragraph()
         r = row.add_run(f"☐  {kind}")

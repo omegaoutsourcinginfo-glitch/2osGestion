@@ -44,6 +44,10 @@
     @apply inline-flex h-11 items-center justify-center gap-1.5 rounded-2xl border border-slate-200/90 bg-white/90 px-5 text-sm font-semibold text-slate-700 no-underline shadow-sm transition hover:-translate-y-0.5 hover:bg-white dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200;
   }
 
+  .ui-btn-danger {
+    @apply inline-flex h-11 items-center justify-center gap-1.5 rounded-2xl border-0 bg-red-600 px-5 text-sm font-semibold text-white no-underline shadow-[0_8px_20px_-10px_rgba(220,38,38,0.55)] transition hover:-translate-y-0.5 hover:bg-red-700;
+  }
+
   .ui-eyebrow {
     @apply m-0 text-sm font-medium text-slate-500;
   }

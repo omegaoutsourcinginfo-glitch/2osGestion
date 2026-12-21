@@ -1,3 +1,49 @@
+/* Header actions: always show as a wrapping row of separate buttons */
+#header-inner {
+  min-width: 0;
+}
+
+#header-inner > div {
+  min-width: 0;
+}
+
+.header-actions {
+  flex: 1 1 auto;
+  justify-content: flex-end;
+}
+
+/* Hide the "…" toggle — buttons stay visible (Unfold sm: utilities missing here). */
+.header-actions > a[href="#"] {
+  display: none !important;
+}
+
+.header-actions-list {
+  display: flex !important;
+  flex-direction: row !important;
+  flex-wrap: wrap !important;
+  align-items: center !important;
+  justify-content: flex-end !important;
+  gap: 0.4rem !important;
+  position: static !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  max-width: 100%;
+}
+
+.header-actions-list > li {
+  flex: 0 0 auto !important;
+  margin: 0 !important;
+  border-radius: 0.5rem !important;
+  overflow: hidden;
+  list-style: none;
+}
+
+.header-actions-list > li > a {
+  border-radius: 0.5rem !important;
+}
+
 /* Admin change-form polish: focus, hover, buttons, file widgets */
 
 :root {
@@ -400,6 +446,20 @@ select:not([multiple]):not(.select2-hidden-accessible):focus {
   color: #111827 !important;
 }
 
+/* Assainissement (and other) optgroup tree in Type de document */
+.select2-results__group {
+  padding: 0.55rem 0.9rem 0.25rem !important;
+  font-size: 0.7rem !important;
+  font-weight: 700 !important;
+  letter-spacing: 0.04em !important;
+  text-transform: uppercase !important;
+  color: #64748b !important;
+}
+
+.select2-results__option .select2-results__option {
+  padding-left: 1.35rem !important;
+}
+
 .select2-results__option--highlighted[aria-selected],
 .select2-results__option--highlighted {
   background-color: #eff6ff !important;
@@ -571,6 +631,26 @@ form.was-validated .form-row:has(:required:invalid) label,
   border-radius: 0.45rem;
   background: #2563eb;
   color: #fff !important;
+}
+
+/* Archivé: Non / Oui toggle */
+.field-is_archived .archive-toggle {
+  user-select: none;
+}
+
+.field-is_archived .archive-toggle:has(#id_is_archived:checked) .archive-toggle-no,
+.field-is_archived .archive-toggle:has(#id_is_archived:not(:checked)) .archive-toggle-oui {
+  opacity: 0.4;
+}
+
+.field-is_archived .archive-toggle:has(#id_is_archived:not(:checked)) .archive-toggle-no,
+.field-is_archived .archive-toggle:has(#id_is_archived:checked) .archive-toggle-oui {
+  color: #2563eb;
+  opacity: 1;
+}
+
+.field-is_archived .archive-toggle #id_is_archived:checked {
+  background-color: #2563eb !important;
 }
 
 /* Remap Unfold green success/checkbox accents ? product blue */

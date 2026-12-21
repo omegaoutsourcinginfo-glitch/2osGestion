@@ -16,6 +16,9 @@
   </div>
   <div class="flex flex-wrap gap-2">
     <a href="{{ edit_url }}" class="inline-flex rounded-lg bg-base-900 px-4 py-2 text-sm font-bold text-white no-underline hover:bg-base-700">Modifier</a>
+    {% if request.user.is_superuser and delete_url %}
+    <a href="{{ delete_url }}" class="inline-flex items-center gap-1.5 rounded-lg bg-red-600 px-4 py-2 text-sm font-bold text-white no-underline hover:bg-red-700">Supprimer</a>
+    {% endif %}
     <a href="{% url 'admin:projects_project_changelist' %}" class="inline-flex rounded-lg border border-base-200 bg-white px-4 py-2 text-sm font-bold text-base-700 no-underline hover:bg-base-50">Retour</a>
   </div>
 </div>

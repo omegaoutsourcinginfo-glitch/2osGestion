@@ -17,6 +17,12 @@
           <span class="material-symbols-outlined text-[1.1rem]" aria-hidden="true">edit</span>
           Modifier
         </a>
+        {% if request.user.is_superuser and delete_url %}
+        <a class="ui-btn-danger" href="{{ delete_url }}">
+          <span class="material-symbols-outlined text-[1.1rem]" aria-hidden="true">delete</span>
+          Supprimer
+        </a>
+        {% endif %}
         <a
           class="ui-btn-secondary"
           href="{% url 'admin:index' %}"

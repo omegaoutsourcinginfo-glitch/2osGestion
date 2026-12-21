@@ -134,6 +134,10 @@
     if (href.charAt(0) === "#") {
       return true;
     }
+    // Force a full browser navigation (file upload / change forms).
+    if (link.getAttribute("data-spa-full") === "1") {
+      return true;
+    }
     if (link.getAttribute("target") === "_blank") {
       return true;
     }
@@ -479,6 +483,40 @@
       allowClear: !el.required && hasEmptyOption,
       placeholder: el.getAttribute("data-placeholder") || "Rechercher…",
       dropdownParent: $(document.body),
+      // Match from the first letter only (supports optgroup trees).
+      matcher: function (params, data) {
+        if ($.trim(params.term || "") === "") {
+          return data;
+        }
+        var letter = String(params.term).trim().charAt(0).toLowerCase();
+        if (data.children && data.children.length) {
+          var filtered = [];
+          for (var i = 0; i < data.children.length; i++) {
+            var child = data.children[i];
+            var childText = String(child.text || "").toLowerCase();
+            var groupText = String(data.text || "").toLowerCase();
+            if (
+              childText.charAt(0) === letter ||
+              groupText.charAt(0) === letter
+            ) {
+              filtered.push(child);
+            }
+          }
+          if (!filtered.length) {
+            return null;
+          }
+          var group = $.extend({}, data, true);
+          group.children = filtered;
+          return group;
+        }
+        if (typeof data.text === "undefined") {
+          return null;
+        }
+        if (String(data.text).toLowerCase().charAt(0) === letter) {
+          return data;
+        }
+        return null;
+      },
     };
     try {
       $el.select2(opts);
@@ -693,9 +731,10 @@
       window.location.href = url;
       return;
     }
-    // Change-form pages need django.jQuery + Select2 from form.media.
-    // Those scripts are not on the dashboard — SPA swap leaves Intervenants empty.
-    if (isChangeFormPath(url) && !hasDjangoAutocomplete()) {
+    // Always full-load add/change forms: they need form.media (Select2, file
+    // multi-upload JS). SPA swap leaves a stuck "loading" state and breaks
+    // multipart uploads (Plans AutoCAD, Annexes, …).
+    if (isChangeFormPath(url)) {
       window.location.href = url;
       return;
     }

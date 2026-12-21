@@ -1,12 +1,15 @@
 from django import forms
 from django.contrib import admin, messages
 from django.core.exceptions import ValidationError
+from django.db.models import Q
+from django.http import JsonResponse
 from django.shortcuts import redirect
 from django.urls import reverse
 from django.utils.html import format_html
 from unfold.admin import ModelAdmin, StackedInline, TabularInline
 from unfold.decorators import action
 from unfold.enums import ActionVariant
+from unfold.widgets import UnfoldAdminFileFieldWidget, UnfoldBooleanSwitchWidget
 
 from .models import (
     AnnexeDocument,
@@ -20,6 +23,8 @@ from .models import (
     MaterielDocument,
     MateriauxDocument,
     MateriauxDossier,
+    PlanAutocadDocument,
+    PlanAutocadDossier,
     PlanningApprovisionnement,
     PlanningDocument,
     PlanningExecution,
@@ -30,6 +35,21 @@ from .models import (
     StructureFinancement,
     TerrainMere,
 )
+
+
+class FirstLetterSearchMixin:
+    """Changelist search: match only the first typed letter at the start of fields."""
+
+    def get_search_results(self, request, queryset, search_term):
+        term = (search_term or "").strip()
+        if not term:
+            return queryset, False
+        letter = term[0]
+        query = Q()
+        for field in self.get_search_fields(request):
+            name = field.lstrip("^@=")
+            query |= Q(**{f"{name}__istartswith": letter})
+        return queryset.filter(query).distinct(), False
 
 
 class AdminNotifyOnSaveMixin:
@@ -359,6 +379,12 @@ class ProjectDocumentAdminForm(OptionalInlineFieldsMixin, forms.ModelForm):
         model = ProjectDocument
         fields = ("kind", "fichier")
 
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if "kind" in self.fields:
+            # Tree in the select: Assainissement ▸ Assainissement / Eaux usées / Eaux pluviales
+            self.fields["kind"].choices = ProjectDocument.Kind.grouped_choices()
+
     def has_changed(self):
         # Extra row with only the default "kind" select must not count as filled
         # (otherwise Django requires fichier and blocks Enregistrer).
@@ -384,6 +410,8 @@ class ProjectDocumentInline(TabularInline):
     # One empty row for UX; has_changed() ignores it until a file is chosen.
     extra = 1
     tab = True
+    # Kind is already in the row select — hide redundant "Assainissement — A2606" titles.
+    show_title = False
     fields = ("kind", "fichier")
     verbose_name = "Document technique"
     verbose_name_plural = "Documents techniques"
@@ -576,13 +604,19 @@ class AnnexeDocumentInline(TabularInline):
     form = AnnexeDocumentAdminForm
     extra = 1
     fields = ("kind", "fichier")
-    verbose_name = "PDF"
-    verbose_name_plural = "Pièces jointes (PDF)"
+    verbose_name = "Pièce jointe"
+    verbose_name_plural = "Pièces jointes"
     tab = True
 
 
+class ArchiveYesNoToggleWidget(UnfoldBooleanSwitchWidget):
+    """Archivé: switch with explicit Non / Oui labels."""
+
+    template_name = "admin/widgets/archive_yes_no_toggle.html"
+
+
 @admin.register(Project)
-class ProjectAdmin(SimpleSaveMixin, ModelAdmin):
+class ProjectAdmin(FirstLetterSearchMixin, SimpleSaveMixin, ModelAdmin):
     # No bulk checkboxes on the changelist.
     actions = None
     change_list_template = "admin/projects/project/change_list.html"
@@ -598,12 +632,11 @@ class ProjectAdmin(SimpleSaveMixin, ModelAdmin):
     list_per_page = 10
     show_full_result_count = False
     list_select_related = ("created_by", "updated_by")
-    search_fields = ("code", "titre", "prefecture", "commune")
+    search_fields = ("^code", "^titre")
     list_filter = ("statut_actuel", "is_archived", "prefecture", "commune", "created_by")
     ordering = ("-code",)
     readonly_fields = (
         "code_display",
-        "is_archived",
         "created_at",
         "updated_at",
         "created_by",
@@ -617,7 +650,8 @@ class ProjectAdmin(SimpleSaveMixin, ModelAdmin):
         ProjectImageInline,
         StructureFinancementInline,
     )
-    actions_detail = ["voir_fiche", "modifier", "modifier_financement", "modifier_planning"]
+    # Skip "modifier" on the change form itself — it only crowded the header.
+    actions_detail = ["voir_fiche", "modifier_financement", "modifier_planning"]
     actions_list = ["voir_archives"]
     # Three-dot row menu: Fiche + Modifier + Voir archive
     actions_row = ["voir_fiche", "modifier", "voir_archive"]
@@ -643,6 +677,16 @@ class ProjectAdmin(SimpleSaveMixin, ModelAdmin):
             },
         ),
     )
+
+    def has_delete_permission(self, request, obj=None):
+        # Only Super Admin may delete a project (not Utilisateur).
+        return bool(getattr(request.user, "is_superuser", False))
+
+    def formfield_for_dbfield(self, db_field, request, **kwargs):
+        formfield = super().formfield_for_dbfield(db_field, request, **kwargs)
+        if db_field.name == "is_archived" and formfield is not None:
+            formfield.widget = ArchiveYesNoToggleWidget()
+        return formfield
 
     def changelist_view(self, request, extra_context=None):
         # Mark changelist so get_queryset can hide archived rows by default.
@@ -736,7 +780,7 @@ class ProjectAdmin(SimpleSaveMixin, ModelAdmin):
         return {}
 
     @action(
-        description="Voir la fiche",
+        description="Fiche",
         icon="visibility",
         variant=ActionVariant.PRIMARY,
         url_path="voir-fiche",
@@ -791,7 +835,7 @@ class ProjectAdmin(SimpleSaveMixin, ModelAdmin):
         )
 
     @action(
-        description="Modifier le financement",
+        description="Financement",
         icon="payments",
         variant=ActionVariant.PRIMARY,
         url_path="modifier-financement",
@@ -809,7 +853,7 @@ class ProjectAdmin(SimpleSaveMixin, ModelAdmin):
         )
 
     @action(
-        description="Modifier le planning",
+        description="Planning",
         icon="calendar_month",
         variant=ActionVariant.PRIMARY,
         url_path="modifier-planning",
@@ -944,6 +988,7 @@ class StructureFinancementAdminForm(forms.ModelForm):
 
 @admin.register(StructureFinancement)
 class StructureFinancementAdmin(
+    FirstLetterSearchMixin,
     AdminNotifyOnSaveMixin,
     ProjectFicheListLinkMixin,
     RebindInlinesToSavedParentMixin,
@@ -968,7 +1013,7 @@ class StructureFinancementAdmin(
     list_per_page = 10
     show_full_result_count = False
     list_select_related = ("project",)
-    search_fields = ("project__code", "project__titre")
+    search_fields = ("^project__code", "^project__titre")
     list_filter = ("project__is_archived",)
     ordering = ("-project__code",)
     readonly_fields = ("total_live", "created_at", "updated_at")
@@ -1111,6 +1156,7 @@ class PlanningExecutionAdminForm(forms.ModelForm):
 
 @admin.register(PlanningExecution)
 class PlanningExecutionAdmin(
+    FirstLetterSearchMixin,
     AdminNotifyOnSaveMixin,
     ProjectFicheListLinkMixin,
     RebindInlinesToSavedParentMixin,
@@ -1128,7 +1174,7 @@ class PlanningExecutionAdmin(
     list_per_page = 10
     show_full_result_count = False
     list_select_related = ("project",)
-    search_fields = ("project__code", "project__titre")
+    search_fields = ("^project__code", "^project__titre")
     list_filter = ("project__is_archived",)
     ordering = ("-project__code",)
     readonly_fields = ()
@@ -1246,6 +1292,7 @@ class AnnexeDossierAdminForm(forms.ModelForm):
 
 @admin.register(AnnexeDossier)
 class AnnexeDossierAdmin(
+    FirstLetterSearchMixin,
     AdminNotifyOnSaveMixin,
     ProjectFicheListLinkMixin,
     RebindInlinesToSavedParentMixin,
@@ -1263,7 +1310,7 @@ class AnnexeDossierAdmin(
     list_per_page = 10
     show_full_result_count = False
     list_select_related = ("project",)
-    search_fields = ("project__code", "project__titre")
+    search_fields = ("^project__code", "^project__titre")
     list_filter = ("project__is_archived",)
     ordering = ("-project__code",)
     inlines = (AnnexeDocumentInline,)
@@ -1280,8 +1327,9 @@ class AnnexeDossierAdmin(
             {
                 "fields": ("project",),
                 "description": (
-                    "Choisissez le projet, puis ajoutez les pièces jointes PDF "
-                    "(certificat ANCFCC, plans, attestations, cahier des charges)."
+                    "Choisissez le projet, puis ajoutez les pièces jointes "
+                    "(PDF, image, Word ou DWG — certificat ANCFCC, plans, "
+                    "attestations, cahier des charges)."
                 ),
             },
         ),
@@ -1328,7 +1376,7 @@ class AnnexeDossierAdmin(
     def project_titre(self, obj):
         return self._fiche_link(obj.project, obj.project.titre)
 
-    @admin.display(description="PDFs")
+    @admin.display(description="Fichiers")
     def docs_count(self, obj):
         return obj.documents.count()
 
@@ -1417,6 +1465,7 @@ def _dossier_file_inline(document_model, plural_label):
 
 
 class ProjectLinkedDossierAdmin(
+    FirstLetterSearchMixin,
     AdminNotifyOnSaveMixin,
     ProjectFicheListLinkMixin,
     RebindInlinesToSavedParentMixin,
@@ -1433,7 +1482,7 @@ class ProjectLinkedDossierAdmin(
     list_per_page = 10
     show_full_result_count = False
     list_select_related = ("project",)
-    search_fields = ("project__code", "project__titre")
+    search_fields = ("^project__code", "^project__titre")
     list_filter = ("project__is_archived",)
     ordering = ("-project__code",)
     actions_row = ["modifier_row", "voir_archive"]
@@ -1554,3 +1603,386 @@ class InventaireDossierAdmin(ProjectLinkedDossierAdmin):
     form = _project_one_to_one_form(InventaireDossier)
     inlines = (_dossier_file_inline(InventaireDocument, "Fichiers inventaire"),)
     dossier_description = "Choisissez le projet, puis ajoutez les fichiers d'inventaire."
+
+
+class UnfoldMultipleFileWidget(UnfoldAdminFileFieldWidget):
+    """Unfold file widget that allows selecting several files."""
+
+    allow_multiple_selected = True
+
+
+class MultipleDwgField(forms.FileField):
+    """Accept several uploaded files from one multi-select input."""
+
+    def clean(self, data, initial=None):
+        if not data:
+            if self.required:
+                return super().clean(data, initial)
+            return []
+        if not isinstance(data, (list, tuple)):
+            data = [data]
+        result = []
+        for item in data:
+            result.append(super().clean(item, initial))
+        return result
+
+
+class PlanAutocadDocumentAdminForm(forms.ModelForm):
+    """New row: multi DWG select. Existing row: single file (replace/delete)."""
+
+    class Meta:
+        model = PlanAutocadDocument
+        fields = ("fichier",)
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        accept = {
+            "accept": ".dwg,application/acad,image/vnd.dwg",
+        }
+        if self.instance.pk:
+            self.fields["fichier"] = forms.FileField(
+                label="Fichier DWG",
+                required=False,
+                widget=UnfoldAdminFileFieldWidget(attrs=accept),
+            )
+        else:
+            self.fields["fichier"] = MultipleDwgField(
+                label="Fichiers DWG",
+                required=False,
+                widget=UnfoldMultipleFileWidget(attrs=accept),
+                help_text="Plusieurs fichiers : Ctrl+clic ou Maj+clic.",
+            )
+
+    def _get_validation_exclusions(self):
+        exclude = super()._get_validation_exclusions()
+        # cleaned fichier may be a list — do not run model FileField validators on it.
+        if not self.instance.pk:
+            exclude.add("fichier")
+        return exclude
+
+    def _post_clean(self):
+        files = None
+        if (
+            not self.instance.pk
+            and hasattr(self, "cleaned_data")
+            and isinstance(self.cleaned_data.get("fichier"), (list, tuple))
+        ):
+            files = self.cleaned_data["fichier"]
+            # construct_instance needs a single value (or none), not a list.
+            self.cleaned_data["fichier"] = None
+        super()._post_clean()
+        if files is not None:
+            self.cleaned_data["fichier"] = files
+
+
+class PlanAutocadDocumentInline(TabularInline):
+    model = PlanAutocadDocument
+    form = PlanAutocadDocumentAdminForm
+    extra = 1
+    fields = ("fichier",)
+    verbose_name = "Plan DWG"
+    verbose_name_plural = "Plans AutoCAD (.dwg)"
+    tab = True
+    show_title = False
+    can_delete = True
+
+
+class PlanAutocadDossierAdminForm(_project_one_to_one_form(PlanAutocadDossier)):
+    """Block creating a second dossier for the same project — show a clear message."""
+
+    def clean_project(self):
+        project = self.cleaned_data.get("project")
+        if project is None:
+            return project
+        if self.instance.pk:
+            return project
+        existing = PlanAutocadDossier.objects.filter(project=project).first()
+        if existing is not None:
+            raise ValidationError(
+                "Ce projet a déjà des plans AutoCAD. "
+                "Ouvrez la fiche existante (Modifier) pour ajouter ou supprimer des fichiers."
+            )
+        return project
+
+    def save(self, commit=True):
+        # Do not silently upsert: duplicates are rejected in clean_project.
+        return forms.ModelForm.save(self, commit=commit)
+
+
+@admin.register(PlanAutocadDossier)
+class PlanAutocadDossierAdmin(ProjectLinkedDossierAdmin):
+    form = PlanAutocadDossierAdminForm
+    # Filtered select (not autocomplete) so projects that already have DWG are hidden on add.
+    autocomplete_fields = ()
+    notify_label = "Plans AutoCAD"
+    fiche_tab = "autocad"
+    change_list_template = "admin/projects/planautocaddossier/change_list.html"
+    inlines = (PlanAutocadDocumentInline,)
+    actions_row = ["modifier_row", "supprimer_row", "voir_archive"]
+    dossier_description = (
+        "Choisissez un projet sans plans AutoCAD, puis ajoutez un ou plusieurs "
+        "fichiers .dwg (Ctrl ou Maj). Si le projet a déjà des plans, un message "
+        "vous redirige vers la fiche existante."
+    )
+
+    class Media:
+        js = (
+            "projects/js/changelist_row_detail.js",
+            "projects/js/plan_autocad_multi.js",
+            "projects/js/plan_autocad_delete_dialog.js",
+            "projects/js/plan_autocad_form_spa.js",
+        )
+
+    def _existing_for_project(self, project_id):
+        if not project_id:
+            return None
+        return (
+            self.model.objects.select_related("project")
+            .filter(project_id=project_id)
+            .first()
+        )
+
+    def _redirect_existing(self, request, existing):
+        msg = (
+            f"Ce projet a déjà des plans AutoCAD ({existing.project.code}) — "
+            f"ouverture de la fiche existante."
+        )
+        change_url = (
+            reverse(
+                f"admin:{self.opts.app_label}_{self.opts.model_name}_change",
+                args=[existing.pk],
+            )
+            + "#documents"
+        )
+        if (
+            request.headers.get("X-Requested-With") == "XMLHttpRequest"
+            or "application/json" in (request.headers.get("Accept") or "")
+        ):
+            return JsonResponse(
+                {
+                    "ok": False,
+                    "already_exists": True,
+                    "message": msg,
+                    "redirect": change_url,
+                    "id": str(existing.pk),
+                }
+            )
+        messages.warning(request, msg)
+        return redirect(change_url)
+
+    def formfield_for_foreignkey(self, db_field, request, **kwargs):
+        # On add: only offer projects that do not already have a dossier.
+        if db_field.name == "project" and "/add" in (request.path or ""):
+            kwargs["queryset"] = Project.objects.filter(
+                plan_autocad_dossier__isnull=True
+            ).order_by("-code")
+        return super().formfield_for_foreignkey(db_field, request, **kwargs)
+
+    def add_view(self, request, form_url="", extra_context=None):
+        project_id = None
+        if request.method == "GET":
+            project_id = request.GET.get("project")
+        elif request.method == "POST":
+            project_id = request.POST.get("project")
+
+        existing = self._existing_for_project(project_id)
+        if existing is not None:
+            return self._redirect_existing(request, existing)
+
+        return super(ProjectLinkedDossierAdmin, self).add_view(
+            request, form_url, extra_context
+        )
+
+    @action(
+        description="Modifier",
+        icon="edit",
+        variant=ActionVariant.PRIMARY,
+        url_path="modifier-row",
+        permissions=["change"],
+    )
+    def modifier_row(self, request, object_id):
+        return redirect(
+            reverse(
+                f"admin:{self.opts.app_label}_{self.opts.model_name}_change",
+                args=[object_id],
+            )
+            + "#documents"
+        )
+
+    def _wants_json(self, request) -> bool:
+        return (
+            request.headers.get("X-Requested-With") == "XMLHttpRequest"
+            or "application/json" in (request.headers.get("Accept") or "")
+        )
+
+    def _changelist_path(self) -> str:
+        opts = self.opts
+        return reverse(f"admin:{opts.app_label}_{opts.model_name}_changelist")
+
+    def response_add(self, request, obj, post_url_continue=None):
+        self._send_admin_notify(request, obj, created=True)
+        msg = f"Plans AutoCAD de {obj.project.code} enregistrés."
+        if self._wants_json(request):
+            return JsonResponse(
+                {
+                    "ok": True,
+                    "message": msg,
+                    "redirect": self._changelist_path(),
+                    "id": str(obj.pk),
+                }
+            )
+        messages.success(request, msg)
+        return redirect(self._changelist_path())
+
+    def response_change(self, request, obj):
+        self._send_admin_notify(request, obj, created=False)
+        msg = f"Plans AutoCAD de {obj.project.code} mis à jour."
+        if self._wants_json(request):
+            return JsonResponse(
+                {
+                    "ok": True,
+                    "message": msg,
+                    "redirect": self._changelist_path(),
+                    "id": str(obj.pk),
+                }
+            )
+        messages.success(request, msg)
+        return redirect(self._changelist_path())
+
+    @action(
+        description="Supprimer",
+        icon="delete",
+        variant=ActionVariant.DANGER,
+        url_path="supprimer-row",
+        permissions=["delete"],
+    )
+    def supprimer_row(self, request, object_id):
+        """Same pattern as users.quick_delete: AJAX → JSON, else redirect."""
+        changelist = self._changelist_path()
+        obj = self.get_object(request, object_id)
+        wants_json = self._wants_json(request)
+
+        def _json(ok, message, status=200):
+            return JsonResponse(
+                {"ok": ok, "message": message, "id": str(object_id)},
+                status=status,
+            )
+
+        if obj is None:
+            msg = "Enregistrement introuvable."
+            if wants_json:
+                return _json(False, msg, status=404)
+            messages.error(request, msg)
+            return redirect(changelist)
+
+        if request.method != "POST":
+            if wants_json:
+                return _json(False, "Méthode non autorisée.", status=405)
+            return redirect(changelist)
+
+        if not self.has_delete_permission(request, obj):
+            msg = "Permission refusée."
+            if wants_json:
+                return _json(False, msg, status=403)
+            messages.error(request, msg)
+            return redirect(changelist)
+
+        project_code = obj.project.code
+        try:
+            for doc in obj.documents.all():
+                if doc.fichier:
+                    doc.fichier.delete(save=False)
+            obj.delete()
+        except Exception as exc:  # noqa: BLE001
+            msg = f"Impossible de supprimer : {exc}"
+            if wants_json:
+                return _json(False, msg, status=400)
+            messages.error(request, msg)
+            return redirect(changelist)
+
+        msg = f"Plans AutoCAD de {project_code} supprimés."
+        if wants_json:
+            return _json(True, msg)
+        messages.success(request, msg)
+        return redirect(changelist)
+
+    @staticmethod
+    def _collect_dwg_uploads(request, formset):
+        """Read every selected .dwg from request.FILES (multi-select safe)."""
+        uploads = []
+        seen = set()
+        for inline_form in formset.forms:
+            if inline_form.instance.pk:
+                continue
+            field_name = inline_form.add_prefix("fichier")
+            for uploaded in request.FILES.getlist(field_name):
+                key = (uploaded.name, getattr(uploaded, "size", None))
+                if key in seen:
+                    continue
+                seen.add(key)
+                uploads.append(uploaded)
+        return uploads
+
+    def save_formset(self, request, form, formset, change):
+        if formset.model is not PlanAutocadDocument:
+            return super().save_formset(request, form, formset, change)
+
+        # Admin construct_change_message expects these after save_formset.
+        formset.new_objects = []
+        formset.changed_objects = []
+        formset.deleted_objects = []
+
+        # All newly selected files (may be many under the same input name).
+        new_uploads = self._collect_dwg_uploads(request, formset)
+
+        # Handle deletions + updates of existing rows only — never let
+        # formset.save() create a single row from a multi-file list.
+        for inline_form in formset.forms:
+            if not hasattr(inline_form, "cleaned_data") or not inline_form.cleaned_data:
+                continue
+            instance = inline_form.instance
+            if inline_form.cleaned_data.get("DELETE"):
+                if instance.pk:
+                    formset.deleted_objects.append(instance)
+                    instance.delete()
+                continue
+            if not instance.pk:
+                continue
+            files = inline_form.cleaned_data.get("fichier")
+            instance.dossier = form.instance
+            changed_fields = []
+            if files is False:
+                if instance.fichier:
+                    instance.fichier.delete(save=False)
+                instance.fichier = None
+                instance.save()
+                changed_fields.append("fichier")
+            elif files and not isinstance(files, (list, tuple)):
+                instance.fichier = files
+                instance.save()
+                changed_fields.append("fichier")
+            if changed_fields:
+                formset.changed_objects.append((instance, changed_fields))
+
+        for uploaded_file in new_uploads:
+            name = (getattr(uploaded_file, "name", "") or "").lower()
+            if not name.endswith(".dwg"):
+                messages.warning(
+                    request,
+                    f"Fichier ignoré (DWG requis) : {uploaded_file.name}",
+                )
+                continue
+            if hasattr(uploaded_file, "seek"):
+                try:
+                    uploaded_file.seek(0)
+                except Exception:  # noqa: BLE001
+                    pass
+            obj = PlanAutocadDocument.objects.create(
+                dossier=form.instance,
+                fichier=uploaded_file,
+            )
+            formset.new_objects.append(obj)
+
+        created = len(formset.new_objects)
+        if created:
+            messages.success(request, f"{created} plan(s) AutoCAD ajouté(s).")

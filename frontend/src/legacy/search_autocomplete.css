@@ -1,13 +1,18 @@
 .search-autocomplete-wrap {
   position: relative;
+  z-index: 40;
 }
 
-.search-autocomplete-list {
+.search-autocomplete-list,
+#search-autocomplete-results.search-autocomplete-list,
+#changelist-autocomplete-results.search-autocomplete-list,
+ul#search-autocomplete-results,
+ul#changelist-autocomplete-results {
   position: absolute;
   top: calc(100% + 0.35rem);
   left: 0;
   right: 0;
-  z-index: 50;
+  z-index: 60;
   margin: 0;
   padding: 0.35rem;
   list-style: none;
@@ -91,6 +96,13 @@ table tbody tr.search-row-highlight {
   color: #9ca3af;
 }
 
-#search-autocomplete-results:empty {
+#search-autocomplete-results:empty,
+#changelist-autocomplete-results:empty {
   display: none;
+}
+
+#toolbar .search-autocomplete-wrap,
+#changelist-search.search-autocomplete-wrap {
+  position: relative;
+  z-index: 45;
 }

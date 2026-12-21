@@ -3,14 +3,11 @@
 from __future__ import annotations
 
 import secrets
-import string
-import textwrap
 
-from django.conf import settings
 from django.contrib.auth.models import Group, Permission
-from django.core.mail import send_mail
 from django.db.models import Q
 
+from core.mail import absolute_url, company_name, send_branded_mail
 from users.models import User
 
 UTILISATEUR_GROUP = "Utilisateur"
@@ -34,10 +31,15 @@ def ensure_utilisateur_group() -> Group:
     - Never includes `users` permissions (no user directory)
     """
     group, _ = Group.objects.get_or_create(name=UTILISATEUR_GROUP)
-    perms = Permission.objects.filter(
-        Q(content_type__app_label="projects")
-        | Q(content_type__app_label="accounts")
-    ).exclude(content_type__app_label="users")
+    # Utilisateur may manage projects, but only Super Admin can delete a project.
+    perms = (
+        Permission.objects.filter(
+            Q(content_type__app_label="projects")
+            | Q(content_type__app_label="accounts")
+        )
+        .exclude(content_type__app_label="users")
+        .exclude(codename="delete_project")
+    )
     group.permissions.set(perms)
     return group
 
@@ -70,8 +72,10 @@ def send_account_credentials_email(
     login_url: str | None = None,
 ) -> None:
     """Send login credentials to the user's e-mail (Gmail / any inbox)."""
-    company = getattr(settings, "COMPANY_NAME", "2os Gestion")
-    login = (login_url or "").strip() or getattr(settings, "LOGIN_URL", "/admin/login/")
+    company = company_name()
+    login = absolute_url(
+        (login_url or "").strip() or "/admin/login/"
+    )
     to_email = (getattr(user, "email", "") or "").strip()
     if not to_email:
         raise ValueError("Impossible d'envoyer l'e-mail : adresse manquante.")
@@ -83,36 +87,35 @@ def send_account_credentials_email(
         intro = (
             f"Un nouveau mot de passe a été généré pour votre compte {company}."
         )
-        tip = "Pour des raisons de sécurité, changez-le après votre prochaine connexion."
+        tip = (
+            "Pour des raisons de sécurité, changez-le après votre prochaine connexion."
+        )
     else:
         subject = f"[{company}] Vos identifiants de connexion"
         intro = (
             f"Votre compte {company} a été créé. "
             "Utilisez les identifiants ci-dessous pour vous connecter."
         )
-        tip = "Pour des raisons de sécurité, changez le mot de passe après votre première connexion."
+        tip = (
+            "Pour des raisons de sécurité, changez le mot de passe "
+            "après votre première connexion."
+        )
 
-    message = textwrap.dedent(
-        f"""\
-        Bonjour {user.get_full_name() or to_email},
-
-        {intro}
-
-        E-mail (identifiant) : {to_email}
-        Mot de passe         : {password}
-        Connexion            : {login}
-
-        {tip}
-
-        Cordialement,
-        {company}
-        """
-    )
-    sent = send_mail(
-        subject,
-        message,
-        settings.DEFAULT_FROM_EMAIL,
-        [to_email],
+    sent = send_branded_mail(
+        subject=subject,
+        to=[to_email],
+        template_name="credentials",
+        context={
+            "greeting": user.get_full_name() or to_email,
+            "intro": intro,
+            "tip": tip,
+            "reset": reset,
+            "login_url": login,
+            "rows": [
+                {"label": "E-mail", "value": to_email},
+                {"label": "Mot de passe", "value": password},
+            ],
+        },
         fail_silently=False,
     )
     if not sent:
@@ -132,6 +135,8 @@ def reset_and_email_password(user: User, *, login_url: str | None = None) -> str
 
 def _admin_notify_recipients() -> list[str]:
     """Same inbox as project alerts: PROJECT_NOTIFY_EMAILS (from EMAIL_HOST_USER)."""
+    from django.conf import settings
+
     configured = getattr(settings, "PROJECT_NOTIFY_EMAILS", "") or ""
     if isinstance(configured, (list, tuple)):
         parts = [str(p).strip() for p in configured if str(p).strip()]
@@ -140,20 +145,23 @@ def _admin_notify_recipients() -> list[str]:
     return parts
 
 
+def _actor_name(actor) -> str:
+    if actor is None:
+        return "Système"
+    return (
+        (getattr(actor, "get_full_name", lambda: "")() or "").strip()
+        or getattr(actor, "email", "")
+        or str(actor)
+    )
+
+
 def notify_user_updated(user: User, actor=None, changed_fields: list[str] | None = None) -> int:
     """Tell the admin (EMAIL_HOST_USER) that a user account was updated."""
     recipients = _admin_notify_recipients()
     if not recipients:
         return 0
 
-    company = getattr(settings, "COMPANY_NAME", "2os Gestion")
-    actor_name = "Système"
-    if actor is not None:
-        actor_name = (
-            (getattr(actor, "get_full_name", lambda: "")() or "").strip()
-            or getattr(actor, "email", "")
-            or str(actor)
-        )
+    company = company_name()
     role = (
         user.get_kind_display()
         if hasattr(user, "get_kind_display")
@@ -161,29 +169,25 @@ def notify_user_updated(user: User, actor=None, changed_fields: list[str] | None
     )
     fields = ", ".join(changed_fields) if changed_fields else "—"
     subject = f"[{company}] Utilisateur modifié — {user.email}"
-    message = textwrap.dedent(
-        f"""\
-        Bonjour,
-
-        Un compte utilisateur a été modifié dans l'administration {company}.
-
-        Action     : Modification
-        E-mail     : {user.email}
-        Nom        : {user.get_full_name() or "—"}
-        Téléphone  : {getattr(user, "phone", "") or "—"}
-        Rôle       : {role}
-        Champs     : {fields}
-        Auteur     : {actor_name}
-
-        Cordialement,
-        {company}
-        """
-    )
-    return send_mail(
-        subject,
-        message,
-        settings.DEFAULT_FROM_EMAIL,
-        recipients,
+    return send_branded_mail(
+        subject=subject,
+        to=recipients,
+        template_name="admin_alert",
+        context={
+            "title": "Compte utilisateur modifié",
+            "intro": (
+                f"Un compte utilisateur a été modifié dans l'administration {company}."
+            ),
+            "rows": [
+                {"label": "Action", "value": "Modification"},
+                {"label": "E-mail", "value": user.email},
+                {"label": "Nom", "value": user.get_full_name() or "—"},
+                {"label": "Téléphone", "value": getattr(user, "phone", "") or "—"},
+                {"label": "Rôle", "value": role or "—"},
+                {"label": "Champs", "value": fields},
+                {"label": "Auteur", "value": _actor_name(actor)},
+            ],
+        },
         fail_silently=True,
     )
 
@@ -197,43 +201,34 @@ def notify_user_created(new_user: User, actor=None) -> int:
     if not recipients:
         return 0
 
-    company = getattr(settings, "COMPANY_NAME", "2os Gestion")
-    actor_name = "Système"
-    if actor is not None:
-        actor_name = (
-            (getattr(actor, "get_full_name", lambda: "")() or "").strip()
-            or getattr(actor, "email", "")
-            or str(actor)
-        )
+    company = company_name()
     role = (
         new_user.get_kind_display()
         if hasattr(new_user, "get_kind_display")
         else getattr(new_user, "kind", "")
     )
     subject = f"[{company}] Utilisateur créé — {new_user.email}"
-    message = textwrap.dedent(
-        f"""\
-        Bonjour,
-
-        Un compte utilisateur a été créé dans l'administration {company}.
-
-        Action     : Création
-        E-mail     : {new_user.email}
-        Nom        : {new_user.get_full_name() or "—"}
-        Téléphone  : {getattr(new_user, "phone", "") or "—"}
-        Rôle       : {role}
-        Auteur     : {actor_name}
-
-        Un mot de passe a été généré et envoyé à l'adresse du nouvel utilisateur.
-
-        Cordialement,
-        {company}
-        """
-    )
-    return send_mail(
-        subject,
-        message,
-        settings.DEFAULT_FROM_EMAIL,
-        recipients,
+    return send_branded_mail(
+        subject=subject,
+        to=recipients,
+        template_name="admin_alert",
+        context={
+            "title": "Compte utilisateur créé",
+            "intro": (
+                f"Un compte utilisateur a été créé dans l'administration {company}."
+            ),
+            "note": (
+                "Un mot de passe a été généré et envoyé à l'adresse "
+                "du nouvel utilisateur."
+            ),
+            "rows": [
+                {"label": "Action", "value": "Création"},
+                {"label": "E-mail", "value": new_user.email},
+                {"label": "Nom", "value": new_user.get_full_name() or "—"},
+                {"label": "Téléphone", "value": getattr(new_user, "phone", "") or "—"},
+                {"label": "Rôle", "value": role or "—"},
+                {"label": "Auteur", "value": _actor_name(actor)},
+            ],
+        },
         fail_silently=True,
     )

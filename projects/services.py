@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import logging
-import textwrap
 
 from django.conf import settings
-from django.core.mail import send_mail
 from django.contrib.auth import get_user_model
+from django.urls import reverse
+
+from core.mail import absolute_url, company_name, send_branded_mail
 
 logger = logging.getLogger(__name__)
 
@@ -76,13 +77,14 @@ def _actor_label(actor) -> str:
 def _format_changed_fields(changed_fields: list[str] | None) -> str:
     if not changed_fields:
         return "— (détails non listés)"
-    lines = []
+    labels = []
     for name in changed_fields:
         if name in ("created_by", "updated_by", "created_at", "updated_at", "code"):
             continue
-        label = _FIELD_LABELS.get(name, name)
-        lines.append(f"  • {label}")
-    return "\n".join(lines) if lines else "— (métadonnées uniquement)"
+        labels.append(_FIELD_LABELS.get(name, name))
+    if not labels:
+        return "— (métadonnées uniquement)"
+    return " · ".join(labels)
 
 
 def notify_project_saved(
@@ -102,11 +104,10 @@ def notify_project_saved(
         logger.info("notify_project_saved: no staff recipients — skipped")
         return 0
 
-    company = getattr(settings, "COMPANY_NAME", "2os Gestion")
+    company = company_name()
     actor_txt = _actor_label(actor)
     code = getattr(project, "code", "") or "—"
     titre = getattr(project, "titre", "") or "—"
-    statut = ""
     if hasattr(project, "get_statut_actuel_display"):
         statut = project.get_statut_actuel_display()
     else:
@@ -114,46 +115,48 @@ def notify_project_saved(
 
     if created:
         subject = f"[{company}] Projet créé — {code}"
-        action = "créé"
-        details = textwrap.dedent(
-            f"""\
-            Action     : Création
-            Projet     : {code} — {titre}
-            Statut     : {statut}
-            Auteur     : {actor_txt}
-            """
-        )
+        title = "Nouveau projet créé"
+        action = "Création"
+        intro = f"Un projet a été créé dans l'administration {company}."
+        rows = [
+            {"label": "Action", "value": action},
+            {"label": "Projet", "value": f"{code} — {titre}"},
+            {"label": "Statut", "value": statut},
+            {"label": "Auteur", "value": actor_txt},
+        ]
     else:
         subject = f"[{company}] Projet modifié — {code}"
-        action = "modifié"
-        details = textwrap.dedent(
-            f"""\
-            Action     : Modification
-            Projet     : {code} — {titre}
-            Statut     : {statut}
-            Auteur     : {actor_txt}
-            Champs     :
-            {_format_changed_fields(changed_fields)}
-            """
-        )
+        title = "Projet modifié"
+        action = "Modification"
+        intro = f"Un projet a été modifié dans l'administration {company}."
+        rows = [
+            {"label": "Action", "value": action},
+            {"label": "Projet", "value": f"{code} — {titre}"},
+            {"label": "Statut", "value": statut},
+            {"label": "Auteur", "value": actor_txt},
+            {"label": "Champs", "value": _format_changed_fields(changed_fields)},
+        ]
 
-    body = textwrap.dedent(
-        f"""\
-        Bonjour,
+    action_url = ""
+    try:
+        if getattr(project, "pk", None):
+            action_url = absolute_url(
+                reverse("admin:projects_project_change", args=[project.pk])
+            )
+    except Exception:  # noqa: BLE001
+        action_url = ""
 
-        Un projet a été {action} dans l'administration {company}.
-
-        {details}
-        Cordialement,
-        {company}
-        """
-    )
-
-    sent = send_mail(
-        subject,
-        body,
-        settings.DEFAULT_FROM_EMAIL,
-        recipients,
+    sent = send_branded_mail(
+        subject=subject,
+        to=recipients,
+        template_name="admin_alert",
+        context={
+            "title": title,
+            "intro": intro,
+            "rows": rows,
+            "action_url": action_url,
+            "action_label": "Ouvrir le projet" if action_url else "",
+        },
         fail_silently=True,
     )
     if not sent:
@@ -181,7 +184,7 @@ def notify_admin_record_saved(
         logger.info("notify_admin_record_saved: no recipients — skipped")
         return 0
 
-    company = getattr(settings, "COMPANY_NAME", "2os Gestion")
+    company = company_name()
     actor_txt = _actor_label(actor)
     meta = obj._meta
     kind = (label or meta.verbose_name or meta.model_name or "Enregistrement").strip()
@@ -197,26 +200,22 @@ def notify_admin_record_saved(
 
     action = "créé" if created else "modifié"
     subject = f"[{company}] {kind} {action} — {ref}"
-    body = textwrap.dedent(
-        f"""\
-        Bonjour,
-
-        Un enregistrement a été {action} dans l'administration {company}.
-
-        Type       : {kind}
-        Action     : {"Création" if created else "Modification"}
-        Référence  : {ref}
-        Auteur     : {actor_txt}
-
-        Cordialement,
-        {company}
-        """
-    )
-    sent = send_mail(
-        subject,
-        body,
-        settings.DEFAULT_FROM_EMAIL,
-        recipients,
+    sent = send_branded_mail(
+        subject=subject,
+        to=recipients,
+        template_name="admin_alert",
+        context={
+            "title": f"{kind} {action}",
+            "intro": (
+                f"Un enregistrement a été {action} dans l'administration {company}."
+            ),
+            "rows": [
+                {"label": "Type", "value": kind},
+                {"label": "Action", "value": "Création" if created else "Modification"},
+                {"label": "Référence", "value": ref},
+                {"label": "Auteur", "value": actor_txt},
+            ],
+        },
         fail_silently=True,
     )
     if not sent:

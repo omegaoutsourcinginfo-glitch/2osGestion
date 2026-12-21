@@ -225,6 +225,7 @@ UNFOLD = {
         "projects.admin_assets.script_user_form_prefixes",
         "projects.admin_assets.script_user_add_dialog",
         "projects.admin_assets.script_inline_delete_confirm",
+        "projects.admin_assets.script_plan_autocad_delete_dialog",
     ],
     # Primary blue for actions only; Unfold keeps default neutral base.
     "COLORS": {
@@ -360,6 +361,16 @@ UNFOLD = {
                             "projects.view_annexedossier"
                         ),
                     },
+                    {
+                        "title": _("Plans AutoCAD"),
+                        "icon": "architecture",
+                        "link": reverse_lazy(
+                            "admin:projects_planautocaddossier_changelist"
+                        ),
+                        "permission": lambda request: request.user.has_perm(
+                            "projects.view_planautocaddossier"
+                        ),
+                    },
                 ],
             },
         ],
@@ -411,6 +422,8 @@ DEFAULT_FROM_EMAIL = env(
     default=_email_user
     or f"noreply@{COMPANY_NAME.lower().replace(' ', '')}.local",
 )
+# Absolute site URL used in branded HTML e-mails (login / fiche links).
+EMAIL_BASE_URL = env("EMAIL_BASE_URL", default="http://127.0.0.1:8000").rstrip("/")
 # Project create/edit alerts — same admin as EMAIL_HOST_USER by default.
 # Override with PROJECT_NOTIFY_EMAILS=a@x.com,b@y.com if needed.
 _project_notify = env("PROJECT_NOTIFY_EMAILS", default="").strip()
