@@ -1,6 +1,7 @@
 # Production-oriented override:
 #   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
 #
+# Dokploy: use docker-compose.dokploy.yml instead of this overlay.
 # Set secrets via environment or a local .env (never commit real secrets).
 
 services:

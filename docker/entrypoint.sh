@@ -32,6 +32,10 @@ PY
     i=$((i + 1))
     sleep 1
   done
+  if [ "$i" -ge 60 ]; then
+    echo "Database is not reachable at ${DB_WAIT_HOST}:${DB_WAIT_PORT}."
+    exit 1
+  fi
 fi
 
 if [ "${RUN_MIGRATIONS:-1}" = "1" ]; then

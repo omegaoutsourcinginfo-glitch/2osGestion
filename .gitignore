@@ -7,6 +7,7 @@ venv/
 .env
 .env.*
 !.env.example
+!.env.dokploy.example
 
 # Django / local data (never commit secrets or live DB/uploads)
 db.sqlite3

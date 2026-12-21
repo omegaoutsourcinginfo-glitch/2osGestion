@@ -1,0 +1,94 @@
+# Production stack for Dokploy.
+# In Dokploy: set Compose Path to docker-compose.dokploy.yml
+# Domain: service "web", container port 8000, HTTPS on.
+# Enable Isolated Deployments so generic names like "db" do not collide.
+#
+# Dokploy writes Environment values to .env next to this file.
+# Named volumes keep Postgres data and uploaded media across deploys.
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${DB_NAME:-2osgestion}
+      POSTGRES_USER: ${DB_USER:-2osgestion}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -U ${DB_USER:-2osgestion} -d ${DB_NAME:-2osgestion}",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    # No host ports: PostgreSQL stays on the internal Docker network.
+
+  web:
+    build: .
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      DJANGO_DEBUG: "0"
+      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?set DJANGO_SECRET_KEY}
+      # localhost / 127.0.0.1 are required for the container healthcheck.
+      DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:?set DJANGO_ALLOWED_HOSTS},localhost,127.0.0.1
+      DJANGO_CSRF_TRUSTED_ORIGINS: ${DJANGO_CSRF_TRUSTED_ORIGINS:?set DJANGO_CSRF_TRUSTED_ORIGINS}
+      # Traefik terminates HTTPS. Keep Django SSL redirect off to avoid loops.
+      DJANGO_SECURE_SSL_REDIRECT: ${DJANGO_SECURE_SSL_REDIRECT:-0}
+      DJANGO_SECURE_HSTS_SECONDS: ${DJANGO_SECURE_HSTS_SECONDS:-}
+      DJANGO_BEHIND_PROXY: ${DJANGO_BEHIND_PROXY:-1}
+      DJANGO_DB_ENGINE: postgres
+      USE_POSTGRES: "1"
+      DB_NAME: ${DB_NAME:-2osgestion}
+      DB_USER: ${DB_USER:-2osgestion}
+      DB_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD}
+      DB_HOST: db
+      DB_PORT: "5432"
+      POSTGRES_DB: ${DB_NAME:-2osgestion}
+      POSTGRES_USER: ${DB_USER:-2osgestion}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD}
+      POSTGRES_HOST: db
+      POSTGRES_PORT: "5432"
+      RUN_MIGRATIONS: ${RUN_MIGRATIONS:-1}
+      COMPANY_NAME: ${COMPANY_NAME:-2os Gestion}
+      EMAIL_BASE_URL: ${EMAIL_BASE_URL:-}
+    volumes:
+      - media:/app/media
+    # Bare port only: Dokploy / Traefik routes the domain to container port 8000.
+    ports:
+      - "8000"
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/admin/login/', timeout=5)",
+        ]
+      interval: 15s
+      timeout: 8s
+      retries: 8
+      start_period: 90s
+    command:
+      [
+        "gunicorn",
+        "core.wsgi:application",
+        "--bind",
+        "0.0.0.0:8000",
+        "--workers",
+        "3",
+        "--timeout",
+        "120",
+      ]
+
+volumes:
+  pgdata:
+  media:

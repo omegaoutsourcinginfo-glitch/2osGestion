@@ -7,7 +7,7 @@ __pycache__
 .cursor
 .env
 node_modules
-frontend
+frontend/src
 media
 data
 db.sqlite3

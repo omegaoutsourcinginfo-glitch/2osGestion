@@ -1,12 +1,9 @@
-FROM python:3.11-slim
+FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
-    PIP_TRUSTED_HOST="pypi.org files.pythonhosted.org pypi.python.org" \
-    POETRY_VERSION=2.1.3 \
-    POETRY_VIRTUALENVS_CREATE=false \
-    POETRY_NO_INTERACTION=1
+    PIP_TRUSTED_HOST="pypi.org files.pythonhosted.org pypi.python.org"
 
 WORKDIR /app
 
@@ -20,15 +17,10 @@ RUN apt-get update \
     && update-ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
-# Prefer Poetry when lock is valid; fall back to requirements.txt for installs.
-COPY requirements.txt pyproject.toml poetry.lock* ./
+# Install pinned runtime deps. requirements.txt is the Docker source of truth.
+COPY requirements.txt ./
 RUN pip install --upgrade pip \
-    && pip install "poetry==${POETRY_VERSION}" \
-    && if [ -f poetry.lock ]; then \
-         poetry install --no-root --only main || pip install -r requirements.txt; \
-       else \
-         pip install -r requirements.txt; \
-       fi
+    && pip install -r requirements.txt
 
 COPY manage.py ./
 COPY core ./core
