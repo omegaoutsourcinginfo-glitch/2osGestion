@@ -48,7 +48,19 @@
         {% if terrains %}
           {% for item in terrains %}
           <dl class="pi-fields">
-            <div><dt>Titre foncier</dt><dd>{{ item.titre_foncier_mere }}</dd></div>
+            <div><dt>Titre foncier mère</dt><dd>{{ item.titre_foncier_mere }}</dd></div>
+            <div><dt>Suffixe</dt><dd>{{ item.suffixe|default:"—" }}</dd></div>
+            <div><dt>Superficie</dt><dd>{{ item.superficie_affichee }}</dd></div>
+          </dl>
+          {% endfor %}
+        {% else %}
+        <p class="muted">Non renseigné</p>
+        {% endif %}
+        <h3 class="pi-subhead">Titres dérivés</h3>
+        {% if titres_derives %}
+          {% for item in titres_derives %}
+          <dl class="pi-fields">
+            <div><dt>Titre foncier dérivé</dt><dd>{{ item.titre_foncier_mere }}</dd></div>
             <div><dt>Suffixe</dt><dd>{{ item.suffixe|default:"—" }}</dd></div>
             <div><dt>Superficie</dt><dd>{{ item.superficie_affichee }}</dd></div>
           </dl>

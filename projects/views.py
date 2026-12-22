@@ -148,6 +148,7 @@ class ProjectFiche(TypedDict):
     project: Project
     terrain: TerrainMere | None
     terrains: list[TerrainMere]
+    titres_derives: list[TerrainMere]
     autorisation: Autorisation | None
     programme: ProgrammeTechnique | None
     financement: StructureFinancement | None
@@ -451,6 +452,7 @@ class ProjectViewSet:
             "project": project,
             "terrain": self._get_terrain(project),
             "terrains": self._get_terrains(project),
+            "titres_derives": self._get_titres_derives(project),
             "autorisation": self._get_autorisation(project),
             "programme": self._get_programme(project),
             "financement": financement,
@@ -483,7 +485,14 @@ class ProjectViewSet:
         }
 
     def _get_terrains(self, project: Project) -> list[TerrainMere]:
-        return list(project.terrain_mere.all())
+        return list(
+            project.terrain_mere.filter(nature=TerrainMere.NatureTitre.MERE)
+        )
+
+    def _get_titres_derives(self, project: Project) -> list[TerrainMere]:
+        return list(
+            project.terrain_mere.filter(nature=TerrainMere.NatureTitre.DERIVE)
+        )
 
     def _get_terrain(self, project: Project) -> TerrainMere | None:
         terrains = self._get_terrains(project)

@@ -234,26 +234,43 @@ class TerrainMereAdminForm(OptionalInlineFieldsMixin, forms.ModelForm):
 
     class Meta:
         model = TerrainMere
-        fields = ("titre_foncier_mere", "suffixe", "superficie_totale", "superficie_unite")
+        fields = (
+            "nature",
+            "titre_foncier_mere",
+            "suffixe",
+            "superficie_totale",
+            "superficie_unite",
+        )
 
     def has_changed(self):
         if not super().has_changed():
             return False
         if self.instance.pk:
             return True
-        # Default M2 alone must not mark a blank Terrain Mère row as filled.
-        return any(name != "superficie_unite" for name in self.changed_data)
+        # Default M2 / Titre mère alone must not mark a blank row as filled.
+        return any(
+            name not in {"superficie_unite", "nature"} for name in self.changed_data
+        )
+
+    def clean_nature(self):
+        return self.cleaned_data.get("nature") or TerrainMere.NatureTitre.MERE
 
 
 class TerrainMereInline(StackedInline):
     model = TerrainMere
     form = TerrainMereAdminForm
-    fields = ("titre_foncier_mere", "suffixe", "superficie_totale", "superficie_unite")
+    fields = (
+        "nature",
+        "titre_foncier_mere",
+        "suffixe",
+        "superficie_totale",
+        "superficie_unite",
+    )
     extra = 1
     can_delete = True
     tab = True
-    verbose_name = "Terrain Mère"
-    verbose_name_plural = "Terrains Mères"
+    verbose_name = "Titre foncier"
+    verbose_name_plural = "Titres fonciers"
 
 
 class AutorisationAdminForm(OptionalInlineFieldsMixin, forms.ModelForm):

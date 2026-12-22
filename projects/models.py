@@ -294,14 +294,24 @@ class Project(TimeStampedModel):
 class TerrainMere(TimeStampedModel):
     UniteSuperficie = UniteSuperficie
 
+    class NatureTitre(models.TextChoices):
+        MERE = "MERE", "Titre mère"
+        DERIVE = "DERIVE", "Titre dérivé"
+
     project = models.ForeignKey(
         Project,
         on_delete=models.CASCADE,
         related_name="terrain_mere",
         verbose_name="Projet",
     )
+    nature = models.CharField(
+        max_length=10,
+        choices=NatureTitre.choices,
+        default=NatureTitre.MERE,
+        verbose_name="Type de titre",
+    )
     titre_foncier_mere = models.CharField(
-        max_length=100, blank=True, verbose_name="Titre foncier mère"
+        max_length=100, blank=True, verbose_name="Titre foncier"
     )
     suffixe = models.CharField(max_length=50, blank=True, verbose_name="Suffixe")
     superficie_totale = models.DecimalField(
@@ -321,12 +331,12 @@ class TerrainMere(TimeStampedModel):
     )
 
     class Meta:
-        verbose_name = "Terrain Mère"
-        verbose_name_plural = "Terrains Mères"
+        verbose_name = "Titre foncier"
+        verbose_name_plural = "Titres fonciers"
         ordering = ["id"]
 
     def __str__(self) -> str:
-        return f"{self.titre_foncier_mere} ({self.project.code})"
+        return f"{self.get_nature_display()} {self.titre_foncier_mere} ({self.project.code})"
 
     @property
     def superficie_affichee(self) -> str:
