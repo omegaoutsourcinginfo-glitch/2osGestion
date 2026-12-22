@@ -183,6 +183,17 @@ class ProjectAdminTests(TestCase):
         ]:
             self.assertEqual(self.client.get(url).status_code, 200, url)
 
+    def test_add_form_allows_multiple_terrains_mere(self):
+        response = self.client.get("/admin/projects/project/add/")
+        self.assertEqual(response.status_code, 200)
+        html = response.content.decode()
+        start = html.index('id="terrain_mere-group"')
+        end = html.index('id="autorisation-group"')
+        chunk = html[start:end]
+        self.assertIn("add-row", chunk)
+        self.assertIn('name="terrain_mere-MAX_NUM_FORMS" value="1000"', chunk)
+        self.assertContains(response, "Terrains Mères")
+
     def test_changeform_hides_header_tous_and_add(self):
         response = self.client.get("/admin/projects/project/add/")
         self.assertEqual(response.status_code, 200)
@@ -216,9 +227,10 @@ class ProjectAdminTests(TestCase):
         response = self.client.post("/admin/projects/project/add/", data)
         self.assertEqual(response.status_code, 302)
         project = Project.objects.get()
-        self.assertEqual(str(project.terrain_mere), f"TF 12345/R ({project.code})")
-        self.assertEqual(project.terrain_mere.superficie_unite, "M2")
-        self.assertEqual(project.terrain_mere.superficie_affichee, "15000.50 m²")
+        terrain = project.terrain_mere.get()
+        self.assertEqual(str(terrain), f"TF 12345/R ({project.code})")
+        self.assertEqual(terrain.superficie_unite, "M2")
+        self.assertEqual(terrain.superficie_affichee, "15000.50 m²")
         self.assertEqual(str(project.autorisation), f"Autorisation de lotir n° 123/2026 ({project.code})")
 
     def test_sidebar_only_lists_projects(self):
@@ -307,6 +319,38 @@ class ProjectAdminTests(TestCase):
         self.assertEqual(terrain.superficie_unite, "HA")
         self.assertEqual(terrain.superficie_affichee, "1.25 ha")
         self.assertEqual(str(autorisation.date_delivrance), "2026-10-01")
+
+    def test_admin_add_multiple_terrains_mere(self):
+        data = {
+            **FIELDS,
+            **EMPTY_INLINES,
+            "terrain_mere-TOTAL_FORMS": "2",
+            "terrain_mere-0-titre_foncier_mere": "TF 100/A",
+            "terrain_mere-0-superficie_totale": "1000",
+            "terrain_mere-0-superficie_unite": "M2",
+            "terrain_mere-1-titre_foncier_mere": "TF 200/B",
+            "terrain_mere-1-superficie_totale": "2.50",
+            "terrain_mere-1-superficie_unite": "HA",
+        }
+        response = self.client.post("/admin/projects/project/add/", data)
+        self.assertEqual(response.status_code, 302)
+        project = Project.objects.get()
+        titres = list(
+            project.terrain_mere.order_by("id").values_list(
+                "titre_foncier_mere", flat=True
+            )
+        )
+        self.assertEqual(titres, ["TF 100/A", "TF 200/B"])
+
+        detail = self.client.get(f"/admin/?projet={project.code}")
+        self.assertEqual(detail.status_code, 200)
+        self.assertContains(detail, "1000.00 m²")
+        self.assertContains(detail, "2.50 ha")
+
+        technique = self.client.get(f"/projets/{project.code}/onglet/technique/")
+        self.assertEqual(technique.status_code, 200)
+        self.assertContains(technique, "TF 100/A")
+        self.assertContains(technique, "TF 200/B")
 
     def test_admin_add_generates_code(self):
         response = self.client.post("/admin/projects/project/add/", {**FIELDS, **EMPTY_INLINES})

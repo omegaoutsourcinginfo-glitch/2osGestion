@@ -294,7 +294,7 @@ class Project(TimeStampedModel):
 class TerrainMere(TimeStampedModel):
     UniteSuperficie = UniteSuperficie
 
-    project = models.OneToOneField(
+    project = models.ForeignKey(
         Project,
         on_delete=models.CASCADE,
         related_name="terrain_mere",
@@ -323,6 +323,7 @@ class TerrainMere(TimeStampedModel):
     class Meta:
         verbose_name = "Terrain Mère"
         verbose_name_plural = "Terrains Mères"
+        ordering = ["id"]
 
     def __str__(self) -> str:
         return f"{self.titre_foncier_mere} ({self.project.code})"

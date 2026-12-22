@@ -147,6 +147,7 @@ VALID_TABS: set[str] = {tab_id for tab_id, _label in PI_TABS}
 class ProjectFiche(TypedDict):
     project: Project
     terrain: TerrainMere | None
+    terrains: list[TerrainMere]
     autorisation: Autorisation | None
     programme: ProgrammeTechnique | None
     financement: StructureFinancement | None
@@ -449,6 +450,7 @@ class ProjectViewSet:
         return {
             "project": project,
             "terrain": self._get_terrain(project),
+            "terrains": self._get_terrains(project),
             "autorisation": self._get_autorisation(project),
             "programme": self._get_programme(project),
             "financement": financement,
@@ -480,8 +482,12 @@ class ProjectViewSet:
             "pi_tabs": PI_TABS,
         }
 
+    def _get_terrains(self, project: Project) -> list[TerrainMere]:
+        return list(project.terrain_mere.all())
+
     def _get_terrain(self, project: Project) -> TerrainMere | None:
-        return FileHelper.get_related(project, "terrain_mere", TerrainMere)
+        terrains = self._get_terrains(project)
+        return terrains[0] if terrains else None
 
     def _get_autorisation(self, project: Project) -> Autorisation | None:
         return FileHelper.get_related(project, "autorisation", Autorisation)

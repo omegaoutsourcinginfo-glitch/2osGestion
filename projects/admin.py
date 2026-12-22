@@ -249,10 +249,11 @@ class TerrainMereInline(StackedInline):
     model = TerrainMere
     form = TerrainMereAdminForm
     fields = ("titre_foncier_mere", "suffixe", "superficie_totale", "superficie_unite")
-    can_delete = False
     extra = 1
-    max_num = 1
+    can_delete = True
     tab = True
+    verbose_name = "Terrain Mère"
+    verbose_name_plural = "Terrains Mères"
 
 
 class AutorisationAdminForm(OptionalInlineFieldsMixin, forms.ModelForm):

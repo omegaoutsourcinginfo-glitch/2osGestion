@@ -45,12 +45,14 @@
     <div class="pi-inner-2">
       <div>
         <h3 class="pi-subhead">Terrain mère</h3>
-        {% if terrain %}
-        <dl class="pi-fields">
-          <div><dt>Titre foncier</dt><dd>{{ terrain.titre_foncier_mere }}</dd></div>
-          <div><dt>Suffixe</dt><dd>{{ terrain.suffixe|default:"—" }}</dd></div>
-          <div><dt>Superficie</dt><dd>{{ terrain.superficie_affichee }}</dd></div>
-        </dl>
+        {% if terrains %}
+          {% for item in terrains %}
+          <dl class="pi-fields">
+            <div><dt>Titre foncier</dt><dd>{{ item.titre_foncier_mere }}</dd></div>
+            <div><dt>Suffixe</dt><dd>{{ item.suffixe|default:"—" }}</dd></div>
+            <div><dt>Superficie</dt><dd>{{ item.superficie_affichee }}</dd></div>
+          </dl>
+          {% endfor %}
         {% else %}
         <p class="muted">Non renseigné</p>
         {% endif %}

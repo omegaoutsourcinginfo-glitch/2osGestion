@@ -48,7 +48,7 @@
       </div>
       <div class="rounded-xl border border-base-100 bg-white/80 p-3 dark:border-base-800 dark:bg-base-900/60">
         <dt class="text-[0.68rem] font-bold uppercase tracking-wide text-base-500">Terrain</dt>
-        <dd class="m-0 mt-1 text-sm font-semibold">{% if terrain %}{{ terrain.superficie_affichee }}{% else %}—{% endif %}</dd>
+        <dd class="m-0 mt-1 text-sm font-semibold">{% if terrains %}{% for item in terrains %}{% if item.superficie_affichee %}{{ item.superficie_affichee }}{% if not forloop.last %}, {% endif %}{% endif %}{% empty %}—{% endfor %}{% else %}—{% endif %}</dd>
       </div>
       <div class="rounded-xl border border-base-100 bg-white/80 p-3 dark:border-base-800 dark:bg-base-900/60">
         <dt class="text-[0.68rem] font-bold uppercase tracking-wide text-base-500">Investissement</dt>
