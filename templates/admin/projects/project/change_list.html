@@ -3,17 +3,17 @@
 
 {% block result_list %}
 <div class="my-2 mb-6" id="result_list" data-pj-table>
-    <div class="overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-[0_8px_30px_-20px_rgba(15,23,42,0.35)] dark:border-slate-700 dark:bg-slate-900">
-        <div class="overflow-x-auto">
-            <table class="min-w-full border-collapse text-left text-sm">
+    <div class="pj-table-card rounded-2xl border border-slate-200/90 bg-white shadow-[0_8px_30px_-20px_rgba(15,23,42,0.35)] dark:border-slate-700 dark:bg-slate-900">
+        <div class="pj-table-wrap">
+            <table class="w-full border-collapse text-left text-sm">
                 <thead>
                     <tr class="border-b border-slate-100 bg-slate-50/90 text-[0.68rem] font-semibold uppercase tracking-[0.08em] text-slate-500 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-400">
                         <th scope="col" class="whitespace-nowrap px-4 py-3.5 sm:px-5">Code</th>
-                        <th scope="col" class="min-w-[14rem] px-4 py-3.5 sm:px-5">Projet</th>
-                        <th scope="col" class="whitespace-nowrap px-4 py-3.5 sm:px-5">Localisation</th>
-                        <th scope="col" class="whitespace-nowrap px-4 py-3.5 text-center sm:px-5">Lots</th>
+                        <th scope="col" class="px-4 py-3.5 sm:px-5">Projet</th>
+                        <th scope="col" class="pj-col-location whitespace-nowrap px-4 py-3.5 sm:px-5">Localisation</th>
+                        <th scope="col" class="pj-col-lots whitespace-nowrap px-4 py-3.5 text-center sm:px-5">Lots</th>
                         <th scope="col" class="whitespace-nowrap px-4 py-3.5 sm:px-5">Statut</th>
-                        <th scope="col" class="hidden whitespace-nowrap px-4 py-3.5 lg:table-cell sm:px-5">Créé par</th>
+                        <th scope="col" class="pj-col-author whitespace-nowrap px-4 py-3.5 sm:px-5">Créé par</th>
                         <th scope="col" class="px-4 py-3.5 text-right sm:px-5">
                             <span class="sr-only">{% translate "Actions" %}</span>
                         </th>
@@ -39,7 +39,7 @@
                         <td class="px-4 py-4 align-middle sm:px-5">
                             <a
                                 href="{{ project.get_absolute_url }}"
-                                class="project-detail-link block max-w-[22rem] no-underline"
+                                class="project-detail-link block min-w-0 no-underline"
                             >
                                 <span class="block truncate font-semibold text-slate-800 transition group-hover:text-primary-700 dark:text-slate-100 dark:group-hover:text-primary-300">
                                     {{ project.titre }}
@@ -49,13 +49,13 @@
                                 {% endif %}
                             </a>
                         </td>
-                        <td class="px-4 py-4 align-middle sm:px-5">
-                            <div class="max-w-[14rem]">
+                        <td class="pj-col-location px-4 py-4 align-middle sm:px-5">
+                            <div class="min-w-0">
                                 <div class="truncate font-medium text-slate-700 dark:text-slate-200">{{ project.commune }}</div>
                                 <div class="mt-0.5 truncate text-xs text-slate-400">{{ project.prefecture }}</div>
                             </div>
                         </td>
-                        <td class="whitespace-nowrap px-4 py-4 text-center align-middle sm:px-5">
+                        <td class="pj-col-lots whitespace-nowrap px-4 py-4 text-center align-middle sm:px-5">
                             <span class="inline-flex min-w-[2rem] justify-center rounded-full bg-slate-100 px-2.5 py-1 text-xs font-bold text-slate-700 dark:bg-slate-800 dark:text-slate-200">
                                 {{ project.nombre_lots|default:"—" }}
                             </span>
@@ -73,7 +73,7 @@
                             </span>
                             {% endif %}
                         </td>
-                        <td class="hidden px-4 py-4 align-middle lg:table-cell sm:px-5">
+                        <td class="pj-col-author px-4 py-4 align-middle sm:px-5">
                             <span class="truncate text-slate-500 dark:text-slate-400">
                                 {% if project.created_by %}
                                     {{ project.created_by.get_full_name|default:project.created_by.email }}
@@ -102,7 +102,7 @@
                                 x-cloak
                                 x-show="menuOpen"
                                 x-transition
-                                class="absolute right-4 z-20 mt-1 w-44 overflow-hidden rounded-xl border border-slate-200 bg-white p-1.5 text-left shadow-lg dark:border-slate-700 dark:bg-slate-900 sm:right-5"
+                                class="absolute right-4 z-40 mt-1 w-44 overflow-hidden rounded-xl border border-slate-200 bg-white p-1.5 text-left shadow-lg dark:border-slate-700 dark:bg-slate-900 sm:right-5"
                                 role="menu"
                             >
                                 <a
