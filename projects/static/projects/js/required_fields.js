@@ -422,6 +422,10 @@
         existing.value = btn.value || "";
       }
     }
+    // Forms with files get the progress dialog (upload_progress.js).
+    if (window.TwoosUpload && window.TwoosUpload.send(form)) {
+      return;
+    }
     HTMLFormElement.prototype.submit.call(form);
   }
 

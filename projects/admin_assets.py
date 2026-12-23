@@ -75,6 +75,13 @@ def script_search_autocomplete(request):
     return static("projects/js/search_autocomplete.js") + "?v=" + _v("js/search_autocomplete.js")
 
 
+def script_upload_progress(request):
+    """Progress dialog when an admin form sends files."""
+    if _is_login(request):
+        return ""
+    return static("projects/js/upload_progress.js") + "?v=" + _v("js/upload_progress.js")
+
+
 def script_required_fields(request):
     if _is_login(request):
         return ""

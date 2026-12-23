@@ -338,7 +338,12 @@
   }
 
   bind();
-  ensureDialog();
+  // Unfold loads this script in <head>, before <body> exists.
+  if (document.body) {
+    ensureDialog();
+  } else {
+    document.addEventListener("DOMContentLoaded", ensureDialog, { once: true });
+  }
 
   window.__inlineDeleteConfirm = {
     destroy: destroy,

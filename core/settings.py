@@ -72,6 +72,8 @@ AUTHENTICATION_BACKENDS = [
 ]
 
 MIDDLEWARE = [
+    # Must stay first: needs the final response cookies (see core/middleware.py).
+    "core.middleware.UploadProgressMiddleware",
     "django.middleware.security.SecurityMiddleware",
     "whitenoise.middleware.WhiteNoiseMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
@@ -218,6 +220,7 @@ UNFOLD = {
         "projects.admin_assets.script_spa_nav",
         "projects.admin_assets.script_dashboard",
         "projects.admin_assets.script_search_autocomplete",
+        "projects.admin_assets.script_upload_progress",
         "projects.admin_assets.script_required_fields",
         "projects.admin_assets.script_dropdowns",
         "projects.admin_assets.script_user_cards_menu",
