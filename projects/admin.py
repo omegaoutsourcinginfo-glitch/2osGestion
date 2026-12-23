@@ -709,6 +709,11 @@ class ProjectAdmin(FirstLetterSearchMixin, SimpleSaveMixin, ModelAdmin):
     def changelist_view(self, request, extra_context=None):
         # Mark changelist so get_queryset can hide archived rows by default.
         request._project_changelist = True
+        # The custom row menu needs this; Django only provides has_add_permission.
+        extra_context = {
+            **(extra_context or {}),
+            "has_change_permission": self.has_change_permission(request),
+        }
         return super().changelist_view(request, extra_context)
 
     def get_queryset(self, request):
