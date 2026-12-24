@@ -119,6 +119,23 @@
         showToast("Choisissez un projet.", true);
         return;
       }
+      // New DWG files use the same progress dialog as the other document forms.
+      if (btn.name) {
+        var hidden = form.querySelector(
+          'input[type="hidden"][data-spa-submit="' + btn.name + '"]'
+        );
+        if (!hidden) {
+          hidden = document.createElement("input");
+          hidden.type = "hidden";
+          hidden.name = btn.name;
+          hidden.setAttribute("data-spa-submit", btn.name);
+          form.appendChild(hidden);
+        }
+        hidden.value = btn.value || "";
+      }
+      if (window.TwoosUpload && window.TwoosUpload.send(form)) {
+        return;
+      }
       submitAjax(form, btn);
     },
     true
