@@ -197,6 +197,21 @@ class SimpleSaveMixin:
         )
         return super().changeform_view(request, object_id, form_url, extra_context)
 
+    def modifier_row_change(self, request, object_id, fragment=""):
+        """Open the change form. A POST here must save, including uploaded files.
+
+        The row button URL is ``.../modifier-row/``. If the browser stays on that
+        address, Enregistrer posts back to it. Redirecting a POST would drop the
+        files and the page would look unchanged.
+        """
+        if request.method == "POST":
+            return self.changeform_view(request, str(object_id))
+        url = reverse(
+            f"admin:{self.opts.app_label}_{self.opts.model_name}_change",
+            args=[object_id],
+        )
+        return redirect(url + fragment)
+
 
 class RebindInlinesToSavedParentMixin:
     """Fix inline saves when form.save() swaps to an existing OneToOne parent.
@@ -1140,9 +1155,7 @@ class StructureFinancementAdmin(
         permissions=["change"],
     )
     def modifier_financement_row(self, request, object_id):
-        return redirect(
-            reverse("admin:projects_structurefinancement_change", args=[object_id])
-        )
+        return self.modifier_row_change(request, object_id)
 
 
 class PlanningExecutionAdminForm(forms.ModelForm):
@@ -1276,9 +1289,7 @@ class PlanningExecutionAdmin(
         permissions=["change"],
     )
     def modifier_planning_row(self, request, object_id):
-        return redirect(
-            reverse("admin:projects_planningexecution_change", args=[object_id])
-        )
+        return self.modifier_row_change(request, object_id)
 
 
 class AnnexeDossierAdminForm(forms.ModelForm):
@@ -1411,9 +1422,7 @@ class AnnexeDossierAdmin(
         permissions=["change"],
     )
     def modifier_annexe_row(self, request, object_id):
-        return redirect(
-            reverse("admin:projects_annexedossier_change", args=[object_id])
-        )
+        return self.modifier_row_change(request, object_id)
 
 
 def _project_one_to_one_form(model_cls):
@@ -1580,12 +1589,7 @@ class ProjectLinkedDossierAdmin(
         permissions=["change"],
     )
     def modifier_row(self, request, object_id):
-        return redirect(
-            reverse(
-                f"admin:{self.opts.app_label}_{self.opts.model_name}_change",
-                args=[object_id],
-            )
-        )
+        return self.modifier_row_change(request, object_id)
 
 
 @admin.register(PlanningApprovisionnement)
@@ -1824,13 +1828,7 @@ class PlanAutocadDossierAdmin(ProjectLinkedDossierAdmin):
         permissions=["change"],
     )
     def modifier_row(self, request, object_id):
-        return redirect(
-            reverse(
-                f"admin:{self.opts.app_label}_{self.opts.model_name}_change",
-                args=[object_id],
-            )
-            + "#documents"
-        )
+        return self.modifier_row_change(request, object_id, "#documents")
 
     def _wants_json(self, request) -> bool:
         return (

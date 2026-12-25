@@ -171,6 +171,8 @@
 
     var data = new FormData(form);
     var url = form.getAttribute("action") || window.location.href.split("#")[0];
+    // Modifier opens .../modifier-row/; posting there used to discard the files.
+    url = url.replace(/\/modifier-row\/?/, "/change/");
     var ui = buildDialog(files);
     var xhr = new XMLHttpRequest();
     var started = Date.now();

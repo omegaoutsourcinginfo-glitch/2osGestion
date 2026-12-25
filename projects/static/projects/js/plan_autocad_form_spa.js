@@ -3,7 +3,7 @@
  */
 (function () {
   function onPlanAutocadPage() {
-    return /\/admin\/projects\/planautocaddossier\/(add\/?|\d+\/change\/?)/.test(
+    return /\/admin\/projects\/planautocaddossier\/(add\/?|\d+\/(change|modifier-row)\/?)/.test(
       window.location.pathname
     );
   }
@@ -43,6 +43,7 @@
       fd.append(submitter.name, submitter.value || "");
     }
     var action = form.getAttribute("action") || window.location.href;
+    action = action.replace(/\/modifier-row\/?/, "/change/");
     var buttons = form.querySelectorAll(
       'button[type="submit"], input[type="submit"]'
     );

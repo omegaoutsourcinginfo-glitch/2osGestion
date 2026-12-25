@@ -699,7 +699,7 @@
 
   function isChangeFormPath(url) {
     var path = normalizePath(url);
-    return /\/add$/.test(path) || /\/change$/.test(path);
+    return /\/add$/.test(path) || /\/change$/.test(path) || /\/modifier-row$/.test(path);
   }
 
   function hasDjangoAutocomplete() {
