@@ -1,122 +1,99 @@
 {% load humanize %}
-<article class="ui-card overflow-hidden" id="project-info" data-pi-tabs data-project-code="{{ project.code }}">
-  <header class="border-b border-slate-100 bg-gradient-to-br from-white via-white to-primary-50/60 px-4 py-6 dark:border-slate-800 dark:from-slate-900 dark:via-slate-900 dark:to-primary-950/30 sm:px-6 sm:py-7">
-    <div class="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-      <div class="min-w-0">
-        <p class="ui-eyebrow">Fiche projet</p>
-        <h1 class="m-0 mt-1 text-2xl font-semibold tracking-[-0.03em] text-slate-900 dark:text-white sm:text-3xl">
-          {{ project.titre }}
-          <span class="font-medium text-primary-700 dark:text-primary-300">— {{ project.code }}</span>
-        </h1>
-        <p class="mt-2 mb-0 inline-flex items-center rounded-full px-2.5 py-1 text-xs font-bold{% if project.is_archived %} bg-base-100 text-base-600{% elif project.statut_actuel == 'EXECUTION' %} bg-sky-100 text-sky-800 dark:bg-sky-950/50 dark:text-sky-200{% else %} bg-primary-50 text-primary-800 dark:bg-primary-950/40 dark:text-primary-200{% endif %}">
+<article class="project-info pi-page" id="project-info" data-project-code="{{ project.code }}">
+  <div class="pi-toolbar">
+    <a
+      class="ui-btn-secondary pi-btn-back"
+      href="{% url 'admin:index' %}"
+      hx-get="{% url 'projects:dashboard_home' %}"
+      hx-target="#dash-root"
+      hx-swap="outerHTML"
+      hx-push-url="{% url 'admin:index' %}"
+    >
+      <span class="material-symbols-outlined text-[1.1rem]" aria-hidden="true">arrow_back</span>
+      Retour
+    </a>
+    <p class="ui-eyebrow">Fiche projet</p>
+    <div class="pi-hero-actions">
+      <a class="ui-btn-primary" href="{{ edit_url }}">
+        <span class="material-symbols-outlined text-[1.1rem]" aria-hidden="true">edit</span>
+        Modifier
+      </a>
+      {% if request.user.is_superuser and delete_url %}
+      <a class="ui-btn-danger" href="{{ delete_url }}">
+        <span class="material-symbols-outlined text-[1.1rem]" aria-hidden="true">delete</span>
+        Supprimer
+      </a>
+      {% endif %}
+    </div>
+  </div>
+  <header class="pi-hero">
+    <div class="pi-hero-top">
+      <div class="pi-hero-id">
+        <div class="pi-hero-title-row">
+          <h1>{{ project.titre }}</h1>
+          <span class="pi-hero-code">{{ project.code }}</span>
+        </div>
+        <p class="pi-hero-status{% if project.is_archived %} is-archived{% elif project.statut_actuel == 'EXECUTION' %} is-exec{% endif %}">
           {{ project.get_statut_actuel_display }}{% if project.is_archived %} · Archivé{% endif %}
         </p>
-      </div>
-      <div class="flex flex-wrap gap-2">
-        <a class="ui-btn-primary" href="{{ edit_url }}">
-          <span class="material-symbols-outlined text-[1.1rem]" aria-hidden="true">edit</span>
-          Modifier
-        </a>
-        {% if request.user.is_superuser and delete_url %}
-        <a class="ui-btn-danger" href="{{ delete_url }}">
-          <span class="material-symbols-outlined text-[1.1rem]" aria-hidden="true">delete</span>
-          Supprimer
-        </a>
-        {% endif %}
-        <a
-          class="ui-btn-secondary"
-          href="{% url 'admin:index' %}"
-          hx-get="{% url 'projects:dashboard_home' %}"
-          hx-target="#dash-root"
-          hx-swap="outerHTML"
-          hx-push-url="{% url 'admin:index' %}"
-        >
-          <span class="material-symbols-outlined text-[1.1rem]" aria-hidden="true">arrow_back</span>
-          Retour
-        </a>
+        <p class="pi-hero-place">
+          <span class="material-symbols-outlined" aria-hidden="true">location_on</span>
+          {% if project.commune or project.prefecture %}
+            {{ project.commune|default:"—" }}{% if project.prefecture %} · {{ project.prefecture }}{% endif %}
+          {% else %}
+            Localisation non renseignée
+          {% endif %}
+        </p>
       </div>
     </div>
 
-    <dl class="mt-5 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5" aria-label="Indicateurs">
-      <div class="rounded-xl border border-base-100 bg-white/80 p-3 dark:border-base-800 dark:bg-base-900/60">
-        <dt class="text-[0.68rem] font-bold uppercase tracking-wide text-base-500">Préfecture</dt>
-        <dd class="m-0 mt-1 truncate text-sm font-semibold" title="{{ project.prefecture }}">{{ project.prefecture|truncatechars:32 }}</dd>
-      </div>
-      <div class="rounded-xl border border-base-100 bg-white/80 p-3 dark:border-base-800 dark:bg-base-900/60">
-        <dt class="text-[0.68rem] font-bold uppercase tracking-wide text-base-500">Commune</dt>
-        <dd class="m-0 mt-1 truncate text-sm font-semibold" title="{{ project.commune }}">{{ project.commune|truncatechars:32 }}</dd>
-      </div>
-      <div class="rounded-xl border border-base-100 bg-white/80 p-3 dark:border-base-800 dark:bg-base-900/60">
-        <dt class="text-[0.68rem] font-bold uppercase tracking-wide text-base-500">Terrain</dt>
-        <dd class="m-0 mt-1 text-sm font-semibold">{% if terrains %}{% for item in terrains %}{% if item.superficie_affichee %}{{ item.superficie_affichee }}{% if not forloop.last %}, {% endif %}{% endif %}{% empty %}—{% endfor %}{% else %}—{% endif %}</dd>
-      </div>
-      <div class="rounded-xl border border-base-100 bg-white/80 p-3 dark:border-base-800 dark:bg-base-900/60">
-        <dt class="text-[0.68rem] font-bold uppercase tracking-wide text-base-500">Investissement</dt>
-        <dd class="m-0 mt-1 text-sm font-semibold">
-          {% if financement %}
-            {{ financement.investissement_total|floatformat:0|intcomma }} <span class="text-xs font-medium text-base-500">DH</span>
+    <dl class="pi-hero-kpis" aria-label="Indicateurs">
+      <div>
+        <dt>Surface totale</dt>
+        <dd>
+          {% if surface_totale_m2 %}
+            {{ surface_totale_m2|floatformat:0|intcomma }} <small>m²</small>
           {% else %}
             —
           {% endif %}
         </dd>
+        <p>{% if terrains %}{{ terrains|length }} titre{{ terrains|length|pluralize:" mère,s mères" }}{% else %}Aucun titre{% endif %}</p>
       </div>
-      <div class="col-span-2 rounded-xl border border-base-100 bg-white/80 p-3 dark:border-base-800 dark:bg-base-900/60 sm:col-span-3 lg:col-span-1">
-        <dt class="text-[0.68rem] font-bold uppercase tracking-wide text-base-500">Modifié par</dt>
-        <dd class="m-0 mt-1 truncate text-sm font-semibold">
-          {% if project.updated_by %}{{ project.updated_by.get_full_name|default:project.updated_by.email }}{% else %}—{% endif %}
-          <span class="font-medium text-base-500"> · {{ project.updated_at|date:"d/m/Y" }}</span>
+      <div>
+        <dt>Lots / Unités</dt>
+        <dd>{% if project.nombre_lots %}{{ project.nombre_lots }}{% else %}—{% endif %}</dd>
+        <p>Capacité du projet</p>
+      </div>
+      <div>
+        <dt>Investissement</dt>
+        <dd>
+          {% if financement %}
+            {{ financement.investissement_total|floatformat:0|intcomma }} <small>DH</small>
+          {% else %}
+            —
+          {% endif %}
         </dd>
+        <p>{% if financement %}Total enregistré{% else %}Non renseigné{% endif %}</p>
+      </div>
+      <div>
+        <dt>Dernière modification</dt>
+        <dd class="pi-hero-kpi-text">
+          {% if project.updated_by %}{{ project.updated_by.get_full_name|default:project.updated_by.email }}{% else %}—{% endif %}
+        </dd>
+        <p>{{ project.updated_at|date:"d/m/Y" }}</p>
       </div>
     </dl>
   </header>
 
-  <nav class="border-b border-slate-100 bg-white px-3 py-3 dark:border-slate-800 dark:bg-slate-900 sm:px-4" aria-label="Sections">
-    <div class="pi-nav-inner flex overflow-x-auto" role="tablist">
-      {% for tab_id, tab_label in pi_tabs %}
-      <button
-        type="button"
-        role="tab"
-        class="{% if tab_id == active_tab %}is-active{% endif %}"
-        data-tab="{{ tab_id }}"
-        aria-selected="{% if tab_id == active_tab %}true{% else %}false{% endif %}"
-        hx-get="{% url 'projects:project_tab' project.code tab_id %}"
-        hx-target="#pi-tab-content"
-        hx-swap="innerHTML"
-        hx-push-url="?projet={{ project.code }}#{{ tab_id }}"
-      >{{ tab_label }}</button>
-      {% endfor %}
-    </div>
-  </nav>
-
-  <div class="pi-body p-4 sm:p-5" id="pi-tab-content">
-    {% include "projects/partials/project_tab_content.html" with tab=active_tab %}
+  <div class="pi-sheet" id="pi-sheet">
+    {% include "projects/partials/project_tab_content.html" %}
   </div>
 </article>
 <script>
 (function () {
-  var root = document.querySelector("[data-pi-tabs]");
-  if (!root || root.dataset.htmxTabsBound === "1") return;
-  root.dataset.htmxTabsBound = "1";
-  var tabs = root.querySelectorAll(".pi-nav-inner [data-tab]");
-
-  function activate(id) {
-    if (!id) return;
-    tabs.forEach(function (tab) {
-      var on = tab.getAttribute("data-tab") === id;
-      tab.classList.toggle("is-active", on);
-      tab.setAttribute("aria-selected", on ? "true" : "false");
-    });
-  }
-
-  root.addEventListener("htmx:afterOnLoad", function (event) {
-    var elt = event.detail && event.detail.elt;
-    if (!elt || !elt.getAttribute) return;
-    var id = elt.getAttribute("data-tab");
-    if (id) activate(id);
-  });
-
-  if (window.location.hash) {
-    activate(window.location.hash.replace("#", ""));
-  }
+  var id = (window.location.hash || "").replace("#", "");
+  if (!id) return;
+  var section = document.getElementById(id);
+  if (section) section.scrollIntoView({ block: "start" });
 })();
 </script>

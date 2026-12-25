@@ -25,8 +25,8 @@
           action="{{ doc.delete_url }}"
           style="margin:0;flex:none;"
           hx-post="{{ doc.delete_url }}"
-          hx-target="#pi-tab-content"
-          hx-swap="innerHTML"
+          hx-target="#autocad"
+          hx-swap="outerHTML"
           onsubmit="return confirm('Supprimer ce plan AutoCAD ?');"
         >
           {% csrf_token %}

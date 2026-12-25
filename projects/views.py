@@ -149,6 +149,7 @@ class ProjectFiche(TypedDict):
     terrain: TerrainMere | None
     terrains: list[TerrainMere]
     titres_derives: list[TerrainMere]
+    surface_totale_m2: Decimal | None
     autorisation: Autorisation | None
     programme: ProgrammeTechnique | None
     financement: StructureFinancement | None
@@ -453,6 +454,7 @@ class ProjectViewSet:
             "terrain": self._get_terrain(project),
             "terrains": self._get_terrains(project),
             "titres_derives": self._get_titres_derives(project),
+            "surface_totale_m2": self._surface_totale_m2(project),
             "autorisation": self._get_autorisation(project),
             "programme": self._get_programme(project),
             "financement": financement,
@@ -493,6 +495,20 @@ class ProjectViewSet:
         return list(
             project.terrain_mere.filter(nature=TerrainMere.NatureTitre.DERIVE)
         )
+
+    def _surface_totale_m2(self, project: Project) -> Decimal | None:
+        """Sum title surfaces in m². Hectares are converted (1 ha = 10 000 m²)."""
+        total = Decimal("0")
+        found = False
+        for item in project.terrain_mere.all():
+            if item.superficie_totale is None:
+                continue
+            found = True
+            value = item.superficie_totale
+            if item.superficie_unite == TerrainMere.UniteSuperficie.HA:
+                value *= Decimal("10000")
+            total += value
+        return total if found else None
 
     def _get_terrain(self, project: Project) -> TerrainMere | None:
         terrains = self._get_terrains(project)
@@ -1161,13 +1177,13 @@ def autocad_document_delete(
         doc.fichier.delete(save=False)
     doc.delete()
 
-    # HTMX tab refresh when requested from the fiche.
+    # Refresh the AutoCAD block on the single-page fiche.
     if request.headers.get("HX-Request"):
-        fiche = _with_active_tab(project_view.retrieve(project), "autocad")
+        fiche = project_view.retrieve(project)
         return render(
             request,
-            "projects/partials/project_tab_content.html",
-            {**fiche, "tab": "autocad"},
+            "projects/partials/project_autocad_section.html",
+            fiche,
         )
 
     return redirect(f"{project.get_absolute_url()}#autocad")
